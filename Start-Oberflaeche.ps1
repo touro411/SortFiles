@@ -242,7 +242,8 @@ try {
                                     $quelle = Resolve-Quellordner $auftrag.pfad
                                     $mitInhalt = $auftrag.mitInhalt -is [bool] -and $auftrag.mitInhalt
                                     $mitOcr = $auftrag.mitOcr -is [bool] -and $auftrag.mitOcr
-                                    $vorschau = New-OfficeVorschau $quelle $auftrag.token $auftrag.modell $mitInhalt $mitOcr
+                                    $ocrSpeichern = $auftrag.ocrSpeichern -is [bool] -and $auftrag.ocrSpeichern
+                                    $vorschau = New-OfficeVorschau $quelle $auftrag.token $auftrag.modell $mitInhalt $mitOcr $ocrSpeichern
                                 } finally {
                                     $text = $null
                                     $auftrag = $null
@@ -257,6 +258,9 @@ try {
                                 }
                                 if ($null -eq $officePlan -or $officePlan.Id -cne $auftrag.planId) {
                                     throw 'Die Office-Vorschau ist nicht mehr aktuell. Erstelle sie erneut.'
+                                }
+                                if ($officePlan.OcrProgramm -and ($auftrag.ocrBestaetigt -isnot [bool] -or -not $auftrag.ocrBestaetigt)) {
+                                    throw 'Die Bestätigung zum Überschreiben der PDF-Originale fehlt.'
                                 }
                                 $plan = $officePlan
                                 $officePlan = $null

@@ -43,7 +43,13 @@ Für den Jahresordner und den Datumspräfix zählt **Inhalt erstellt** aus den D
 
 Die Inhaltsoption unterstützt unter anderem DOCX, XLSX, PPTX, OpenDocument und CSV. PDFs mit Textschicht werden auf den ersten drei Seiten gelesen, wenn `pdftotext.exe` im Windows-Suchpfad oder in der Standardinstallation von Git für Windows verfügbar ist. Bereits einsortierte Dateien können mit einem lesbaren Auszug erneut bewertet werden.
 
-Mit **Lokale OCR für gescannte PDFs** kannst du zusätzlich die Windows-Texterkennung einschalten. Sie verarbeitet bis zu drei Seiten, wenn sich beim ersten Versuch kein Text auslesen lässt. Die PDF bleibt unverändert. IONOS erhält nur den Dateinamen und den erkannten Textauszug. Windows benötigt eine installierte OCR-Sprache für das Benutzerprofil. Bei Dateien ohne lesbaren Auszug entscheidet der Dateiname.
+Mit **Lokale OCR für gescannte PDFs** kannst du zusätzlich die Windows-Texterkennung einschalten. Sie liest bis zu drei Seiten für die Zuordnung. IONOS erhält nur den Dateinamen und den Textauszug. Windows benötigt eine installierte OCR-Sprache für das Benutzerprofil. Bei Dateien ohne lesbaren Auszug entscheidet der Dateiname.
+
+Mit **OCR-Textschicht dauerhaft speichern** kannst du die erkannten Scans nach der Vorschau durchsuchbar machen. Dazu wird das ganze PDF lokal verarbeitet und erst nach deiner Bestätigung ohne Sicherung ersetzt. PDFs mit vorhandenem Text oder digitaler Signatur werden von der dauerhaften OCR ausgenommen. Läuft die dauerhafte OCR für eine Datei fehl, bleibt sie an ihrem bisherigen Pfad. Das Ergebnis zeigt die gespeicherten Textschichten und mögliche Fehler.
+
+Für das dauerhafte Speichern benötigst du OCRmyPDF ab Version 14.4.0 mit Tesseract und den Sprachdaten **Deutsch (deu)** und **Englisch (eng)**. Die [Windows-Installationsanleitung von OCRmyPDF](https://ocrmypdf.readthedocs.io/en/latest/installation.html#installing-on-windows) beschreibt die Einrichtung. Das Webtool findet OCRmyPDF im Windows-Suchpfad und am üblichen uv-Installationsort `%USERPROFILE%\.local\bin`. Starte nach der Installation das Webtool neu.
+
+Mit `& 'C:\Program Files\Tesseract-OCR\tesseract.exe' --list-langs` kannst du die Sprachdaten bei einer Standardinstallation prüfen. Fehlt Deutsch, installiere das deutsche Sprachpaket für Tesseract oder ergänze [deu.traineddata aus dem offiziellen Tesseract-Projekt](https://github.com/tesseract-ocr/tessdata_fast/blob/main/deu.traineddata) im `tessdata`-Ordner deiner Installation.
 
 ## Direkt mit PowerShell sortieren
 

@@ -90,6 +90,10 @@
         <label><input id="officeOcr" type="checkbox" autocomplete="off" aria-describedby="officeOcrHelp" disabled> Lokale OCR für gescannte PDFs</label>
         <small id="officeOcrHelp">Mit aktivierter Inhaltsprüfung liest Windows die ersten drei Seiten, wenn sich daraus kein PDF-Text auslesen lässt.</small>
       </div>
+      <div class="officeContentOption">
+        <label><input id="officeOcrSave" type="checkbox" autocomplete="off" aria-describedby="officeOcrSaveHelp" disabled> OCR-Textschicht dauerhaft speichern</label>
+        <small id="officeOcrSaveHelp">Ersetzt PDFs nach deiner Bestätigung ohne Sicherung. Benötigt OCRmyPDF mit Deutsch und Englisch.</small>
+      </div>
     </div>
     <div class="actions" id="officeActions" hidden><button id="officePreview" disabled>Office-Vorschau anzeigen</button><button class="primary" id="officeMove" disabled>Office-Dateien verschieben</button></div>
     <p id="status" role="status" aria-live="polite"></p>
@@ -153,6 +157,7 @@
   const officeModel = el('officeModel');
   const officeContent = el('officeContent');
   const officeOcr = el('officeOcr');
+  const officeOcrSave = el('officeOcrSave');
   const sortIntro = el('intro').textContent;
   function resetResults() {
     officePlan = null;
@@ -178,6 +183,7 @@
     officeToken.value = '';
     officeContent.checked = false;
     officeOcr.checked = false;
+    officeOcrSave.checked = false;
     resetResults();
   }
   function controls() {
@@ -185,8 +191,10 @@
     path.disabled = el('browse').disabled = el('exit').disabled = el('sortTool').disabled = el('duplicateTool').disabled = locked;
     el('officeTool').disabled = officeToken.disabled = officeModel.disabled = officeContent.disabled = locked;
     officeOcr.disabled = locked || !officeContent.checked;
+    officeOcrSave.disabled = officeOcr.disabled || !officeOcr.checked;
     el('officePreview').disabled = locked || !path.value.trim() || !officeToken.value.trim() || !officeModel.value.trim();
-    el('officeMove').disabled = locked || !officePlan?.Geplant;
+    el('officeMove').disabled = locked || !(officePlan?.Geplant || officePlan?.OcrGeplant);
+    el('officeMove').textContent = officePlan?.OcrGeplant ? 'Office-Vorschau ausführen …' : 'Office-Dateien verschieben';
     el('scan').disabled = el('preview').disabled = el('move').disabled = locked || !path.value.trim();
     el('deleteCopies').disabled = locked || !scan?.keepIndices.some(index => index >= 0);
     el('duplicateList').disabled = locked;
@@ -209,12 +217,22 @@
     el('summary').textContent = count + (preview ? ' zum Verschieben' : ' verschoben') + ' · ' + data.Einsortiert + ' bereits einsortiert · ' + data.Warnungen + ' Hinweise';
     if (data.MitInhalt) el('summary').textContent += ' · ' + data.TextAuszuege + ' mit Textauszug bewertet';
     if (data.MitOcr) el('summary').textContent += ' · ' + data.OcrAuszuege + ' per OCR gelesen';
+    if (data.OcrGeplant) el('summary').textContent += ' · ' + data.OcrGeplant + ' zur OCR-Speicherung vorgesehen';
+    if (data.OcrGespeichert) el('summary').textContent += ' · ' + data.OcrGespeichert + ' mit OCR-Textschicht gespeichert';
+    if (data.OcrUebersprungen) el('summary').textContent += ' · ' + data.OcrUebersprungen + ' hatten bereits PDF-Text';
     const rows = document.querySelector('tbody');
     rows.replaceChildren();
     for (const item of data.Dateien) {
       const row = rows.insertRow();
       row.insertCell().textContent = item.Von;
-      row.insertCell().textContent = item.Nach;
+      const ziel = row.insertCell();
+      ziel.textContent = item.Nach;
+      if (item.OcrSpeichern || item.OcrGespeichert) {
+        const info = document.createElement('small');
+        info.style.display = 'block';
+        info.textContent = item.OcrGespeichert ? 'OCR-Textschicht gespeichert' : 'OCR-Textschicht speichern';
+        ziel.append(info);
+      }
     }
     el('files').hidden = !data.Dateien.length;
     el('limit').hidden = count <= data.Dateien.length;
@@ -416,22 +434,32 @@
   officeToken.oninput = controls;
   officeModel.oninput = resetResults;
   officeContent.onchange = () => {
-    if (!officeContent.checked) officeOcr.checked = false;
+    if (!officeContent.checked) officeOcr.checked = officeOcrSave.checked = false;
     resetResults();
   };
-  officeOcr.onchange = resetResults;
+  officeOcr.onchange = () => {
+    if (!officeOcr.checked) officeOcrSave.checked = false;
+    resetResults();
+  };
+  officeOcrSave.onchange = resetResults;
   el('officePreview').onclick = () => {
     const body = JSON.stringify({
       pfad: path.value.trim(), token: officeToken.value.trim(), modell: officeModel.value.trim(),
-      mitInhalt: officeContent.checked, mitOcr: officeOcr.checked
+      mitInhalt: officeContent.checked, mitOcr: officeOcr.checked, ocrSpeichern: officeOcrSave.checked
     });
     officeToken.value = '';
     resetResults();
     run('office/vorschau', 'IONOS ordnet die Dokumente zu …', body);
   };
   el('officeMove').onclick = () => {
-    if (officePlan && confirm(officePlan.Geplant + ' Office-Dateien wie in der Vorschau verschieben und umbenennen?')) {
-      run('office/verschieben', 'Office-Dateien werden verschoben …', JSON.stringify({planId: officePlan.PlanId, confirmed: true}));
+    if (!officePlan) return;
+    const ocrBestaetigt = officePlan.OcrGeplant > 0;
+    const hinweis = ocrBestaetigt
+      ? 'Bis zu ' + officePlan.OcrGeplant + ' PDF-Originale mit der durchsuchbaren OCR-Version ohne Sicherung überschreiben?\n\n' +
+        officePlan.Geplant + ' Dateien werden wie in der Vorschau verschoben.'
+      : officePlan.Geplant + ' Office-Dateien wie in der Vorschau verschieben und umbenennen?';
+    if (confirm(hinweis)) {
+      run('office/verschieben', 'Office-Vorschau wird ausgeführt …', JSON.stringify({planId: officePlan.PlanId, confirmed: true, ocrBestaetigt}));
     }
   };
   el('scan').onclick = () => { resetResults(); run('duplikate/suchen', 'Dateigrößen und Inhalte werden verglichen …'); };

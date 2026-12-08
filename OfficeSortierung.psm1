@@ -219,7 +219,102 @@ function Assert-OfficeOrdner([string]$pfad, [string]$wurzel) {
     }
 }
 
-function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$modell, [bool]$mitInhalt, [bool]$mitOcr) {
+function Invoke-OcrmyPdf([string]$programm, [string]$argumente) {
+    $startinfo = [Diagnostics.ProcessStartInfo]::new($programm, $argumente)
+    $startinfo.UseShellExecute = $false
+    $startinfo.CreateNoWindow = $true
+    $startinfo.RedirectStandardOutput = $true
+    $startinfo.RedirectStandardError = $true
+    $startinfo.EnvironmentVariables['PYTHONIOENCODING'] = 'utf-8'
+    $startinfo.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $startinfo.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $prozess = [Diagnostics.Process]::Start($startinfo)
+    try {
+        $ausgabe = $prozess.StandardOutput.ReadToEndAsync()
+        $fehler = $prozess.StandardError.ReadToEndAsync()
+        $prozess.WaitForExit()
+        return @{ Code = $prozess.ExitCode; Ausgabe = $ausgabe.Result.Trim(); Fehler = $fehler.Result.Trim() }
+    } finally { $prozess.Dispose() }
+}
+
+function Get-OcrmyPdfProgramm {
+    $programm = (Get-Command ocrmypdf.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    if (-not $programm) {
+        $profil = [Environment]::GetFolderPath('UserProfile')
+        $uvProgramm = Join-Path $profil '.local\bin\ocrmypdf.exe'
+        if ([IO.File]::Exists($uvProgramm)) { $programm = $uvProgramm }
+    }
+    if (-not $programm) { throw 'OCRmyPDF wurde weder im Windows-Suchpfad noch unter .local\bin im Benutzerprofil gefunden. Die Einrichtung steht in der README.' }
+    $ergebnis = Invoke-OcrmyPdf $programm '--version'
+    if ($ergebnis.Code -ne 0 -or $ergebnis.Ausgabe -notmatch '^(\d+\.\d+\.\d+)' -or [version]$Matches[1] -lt [version]'14.4.0') {
+        throw 'Zum Speichern der OCR-Textschicht wird OCRmyPDF ab Version 14.4.0 benötigt.'
+    }
+    return $programm
+}
+
+function Get-OfficePlandatei([IO.FileInfo]$datei, [string]$ziel, [bool]$ocrSpeichern) {
+    $hash = if ($ocrSpeichern) { (Get-FileHash -LiteralPath $datei.FullName -Algorithm SHA256 -ErrorAction Stop).Hash }
+    return [pscustomobject]@{
+        Von = $datei.FullName; Nach = $ziel; OcrSpeichern = $ocrSpeichern; Length = $datei.Length; Hash = $hash
+        LastWriteTimeUtc = $datei.LastWriteTimeUtc; CreationTimeUtc = $datei.CreationTimeUtc
+    }
+}
+
+function Assert-OfficeQuelldatei($eintrag, [string]$wurzel) {
+    Assert-OfficeOrdner ([IO.Path]::GetDirectoryName($eintrag.Von)) $wurzel
+    $datei = Get-Item -LiteralPath $eintrag.Von -Force -ErrorAction Stop
+    if ($datei -isnot [IO.FileInfo] -or $datei.LinkType -or $datei.Length -ne $eintrag.Length -or
+        $datei.LastWriteTimeUtc -ne $eintrag.LastWriteTimeUtc -or $datei.CreationTimeUtc -ne $eintrag.CreationTimeUtc) {
+        throw 'Die Quelldatei hat sich seit der Vorschau geändert.'
+    }
+}
+
+function Save-OfficePdfOcr($eintrag, [string]$wurzel, [string]$programm) {
+    # Gleicher Ordner, damit File.Replace auf demselben Dateisystem arbeitet.
+    $tempStamm = Join-Path ([IO.Path]::GetDirectoryName($eintrag.Von)) ('~$SortFiles-' + [guid]::NewGuid().ToString('N'))
+    $tempPdf = $tempStamm + '.pdf'
+    $tempText = $tempStamm + '.txt'
+    try {
+        $argumente = '--quiet --output-type pdf --optimize 0 -l deu+eng --sidecar "{0}" "{1}" "{2}"' -f $tempText, $eintrag.Von, $tempPdf
+        $ergebnis = Invoke-OcrmyPdf $programm $argumente
+        if ($ergebnis.Code -eq 6) { return $false }
+        if ($ergebnis.Code -ne 0) {
+            if ($ergebnis.Code -eq 3 -and $ergebnis.Fehler -match '(?is)requested languages:\s*(.*?)\s*Please install') {
+                $sprachen = ($Matches[1] -split '\s+' | Where-Object { $_ -match '^[a-z]{3}(?:_[a-z]{3,4})?$' }) -join ', '
+                if ($sprachen) { throw "Tesseract fehlen OCR-Sprachdaten ($sprachen). Die Installation steht in der README." }
+            }
+            $meldung = ($ergebnis.Fehler -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 3) -join ' '
+            throw "OCRmyPDF konnte die PDF nicht speichern (Code $($ergebnis.Code)). $meldung"
+        }
+        if (-not [IO.File]::Exists($tempPdf) -or -not [IO.File]::Exists($tempText)) {
+            throw 'OCRmyPDF hat keine vollständige Ausgabe erzeugt.'
+        }
+        $stream = [IO.File]::OpenRead($tempPdf)
+        try {
+            $kopf = [byte[]]::new(5)
+            if ($stream.Read($kopf, 0, $kopf.Length) -ne 5 -or [Text.Encoding]::ASCII.GetString($kopf) -cne '%PDF-') {
+                throw 'Die OCR-Ausgabe ist keine PDF.'
+            }
+        } finally { $stream.Dispose() }
+        $text = [IO.File]::ReadAllText($tempText) -replace '\[OCR skipped on page \d+\]', ''
+        if ($text -notmatch '[\p{L}\p{N}]') { throw 'OCRmyPDF hat keinen Text erkannt. Die PDF bleibt unverändert.' }
+        [IO.File]::SetCreationTimeUtc($tempPdf, $eintrag.CreationTimeUtc)
+        [IO.File]::SetLastWriteTimeUtc($tempPdf, $eintrag.LastWriteTimeUtc)
+        Assert-OfficeQuelldatei $eintrag $wurzel
+        if ((Get-FileHash -LiteralPath $eintrag.Von -Algorithm SHA256 -ErrorAction Stop).Hash -cne $eintrag.Hash) {
+            throw 'Der Inhalt der PDF hat sich seit der Vorschau geändert.'
+        }
+        [IO.File]::Replace($tempPdf, $eintrag.Von, [NullString]::Value)
+        return $true
+    } finally {
+        foreach ($tempDatei in $tempPdf, $tempText) {
+            try { [IO.File]::Delete($tempDatei) }
+            catch { Write-Verbose $_.Exception.Message }
+        }
+    }
+}
+
+function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$modell, [bool]$mitInhalt, [bool]$mitOcr, [bool]$ocrSpeichern) {
     if ([string]::IsNullOrWhiteSpace($token) -or $token -match '\s') { throw 'Gib einen gültigen IONOS API-Token ein.' }
     if ($modell -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,199}$') { throw 'Gib eine gültige IONOS-Modell-ID ein.' }
 
@@ -264,7 +359,7 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
                 $einsortiert++
                 continue
             }
-            @{ Datei = $datei; Datum = $datumText; Jahr = $jahr; Einsortiert = $bereitsEinsortiert }
+            @{ Datei = $datei; Datum = $datumText; Jahr = $jahr; Einsortiert = $bereitsEinsortiert; OcrSpeichern = $false }
         })
     } finally {
         if ($null -ne $shell) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shell) }
@@ -274,6 +369,8 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
     $dateiplan = [Collections.Generic.List[object]]::new()
     $anzahlAuszuege = 0
     $anzahlOcrAuszuege = 0
+    $ocrSpeichern = $mitInhalt -and $mitOcr -and $ocrSpeichern
+    $ocrProgramm = $null
     $ocrEngine = $null
     $gruppengroesse = 30
     $pdfProgramm = ''
@@ -315,6 +412,10 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
                 $datei = Get-Item -LiteralPath $kandidat.Datei.FullName -Force -ErrorAction SilentlyContinue
                 if ($datei -isnot [IO.FileInfo] -or $datei.LinkType) { continue }
                 $auszug = ([string](Get-OfficeAuszug $datei $pdfProgramm) -replace '\s+', ' ').Trim()
+                if (-not $auszug -and $ocrSpeichern -and $datei.Extension -eq '.pdf') {
+                    if (-not $ocrProgramm) { $ocrProgramm = Get-OcrmyPdfProgramm }
+                    $kandidat.OcrSpeichern = $true
+                }
                 if (-not $auszug -and $ocrEngine -and $datei.Extension -eq '.pdf') {
                     try {
                         $auszug = ([string](Read-PdfOcrAuszug $datei.FullName $ocrEngine) -replace '\s+', ' ').Trim()
@@ -327,6 +428,11 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
                 if ($auszug) {
                     $kandidat.Textauszug = $auszug -replace '[\uD800-\uDBFF]$', ''
                     $anzahlAuszuege++
+                }
+            }
+            foreach ($kandidat in $gruppe) {
+                if ($kandidat.Einsortiert -and -not $kandidat.Textauszug -and $kandidat.OcrSpeichern) {
+                    $dateiplan.Add((Get-OfficePlandatei $kandidat.Datei $kandidat.Datei.FullName $true))
                 }
             }
             $neuZuordnen = @($gruppe | Where-Object { -not $_.Einsortiert -or $_.Textauszug })
@@ -342,6 +448,7 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
             $zielordner = Join-Path (Join-Path $officePfad $kategorien[$index]) $kandidat.Jahr
             if ($kandidat.Einsortiert -and $zielordner -eq $datei.DirectoryName) {
                 $einsortiert++
+                if ($kandidat.OcrSpeichern) { $dateiplan.Add((Get-OfficePlandatei $datei $datei.FullName $true)) }
                 continue
             }
             Assert-OfficeOrdner $zielordner $wurzel
@@ -354,46 +461,59 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
                 $nummer++
             }
             [void]$ziele.Add($ziel)
-            $dateiplan.Add([pscustomobject]@{
-                Von = $datei.FullName; Nach = $ziel; Length = $datei.Length
-                LastWriteTimeUtc = $datei.LastWriteTimeUtc; CreationTimeUtc = $datei.CreationTimeUtc
-            })
+            $dateiplan.Add((Get-OfficePlandatei $datei $ziel $kandidat.OcrSpeichern))
         }
     }
     $id = [guid]::NewGuid().ToString('N')
     return @{
-        Plan = @{ Id = $id; Wurzel = $wurzel; Dateien = $dateiplan; Einsortiert = $einsortiert }
+        Plan = @{ Id = $id; Wurzel = $wurzel; Dateien = $dateiplan; Einsortiert = $einsortiert; OcrProgramm = $ocrProgramm }
         Ergebnis = @{
-            PlanId = $id; Geplant = $dateiplan.Count; Einsortiert = $einsortiert; Warnungen = $hinweise.Count
+            PlanId = $id; Geplant = @($dateiplan | Where-Object { $_.Von -ne $_.Nach }).Count
+            OcrGeplant = @($dateiplan | Where-Object OcrSpeichern).Count
+            Einsortiert = $einsortiert; Warnungen = $hinweise.Count
             TextAuszuege = $anzahlAuszuege; MitInhalt = $mitInhalt; OcrAuszuege = $anzahlOcrAuszuege; MitOcr = $mitInhalt -and $mitOcr
-            Dateien = @($dateiplan | Select-Object Von, Nach); Hinweise = $hinweise.ToArray()
+            Dateien = @($dateiplan | Select-Object Von, Nach, OcrSpeichern); Hinweise = $hinweise.ToArray()
         }
     }
 }
 
 function Invoke-OfficeVerschieben($plan) {
     $hinweise = [Collections.Generic.List[string]]::new()
-    $verschoben = [Collections.Generic.List[object]]::new()
+    $dateien = [Collections.Generic.List[object]]::new()
+    $verschoben = 0
+    $ocrGespeichert = 0
+    $ocrUebersprungen = 0
     foreach ($eintrag in $plan.Dateien) {
         try {
-            Assert-OfficeOrdner ([IO.Path]::GetDirectoryName($eintrag.Von)) $plan.Wurzel
-            $datei = Get-Item -LiteralPath $eintrag.Von -Force -ErrorAction Stop
-            if ($datei -isnot [IO.FileInfo] -or $datei.LinkType -or $datei.Length -ne $eintrag.Length -or
-                $datei.LastWriteTimeUtc -ne $eintrag.LastWriteTimeUtc -or $datei.CreationTimeUtc -ne $eintrag.CreationTimeUtc) {
-                throw 'Die Quelldatei hat sich seit der Vorschau geändert.'
+            Assert-OfficeQuelldatei $eintrag $plan.Wurzel
+            $wirdVerschoben = $eintrag.Von -ne $eintrag.Nach
+            if ($wirdVerschoben) {
+                $zielordner = [IO.Path]::GetDirectoryName($eintrag.Nach)
+                Assert-OfficeOrdner $zielordner $plan.Wurzel
+                if (Test-Path -LiteralPath $eintrag.Nach) { throw 'Der Zielpfad ist inzwischen belegt.' }
+                [void][IO.Directory]::CreateDirectory($zielordner)
             }
-            $zielordner = [IO.Path]::GetDirectoryName($eintrag.Nach)
-            Assert-OfficeOrdner $zielordner $plan.Wurzel
-            [void][IO.Directory]::CreateDirectory($zielordner)
-            [IO.File]::Move($eintrag.Von, $eintrag.Nach)
-            $verschoben.Add(($eintrag | Select-Object Von, Nach))
+            $ocrErfolgreich = $false
+            if ($eintrag.OcrSpeichern) {
+                $ocrErfolgreich = Save-OfficePdfOcr $eintrag $plan.Wurzel $plan.OcrProgramm
+                if ($ocrErfolgreich) { $ocrGespeichert++ }
+                else { $ocrUebersprungen++ }
+            }
+            if ($wirdVerschoben) {
+                [IO.File]::Move($eintrag.Von, $eintrag.Nach)
+                $verschoben++
+            }
+            if ($wirdVerschoben -or $ocrErfolgreich) {
+                $dateien.Add([pscustomobject]@{ Von = $eintrag.Von; Nach = $eintrag.Nach; OcrGespeichert = $ocrErfolgreich })
+            }
         } catch {
             $hinweise.Add("'$($eintrag.Von)': $($_.Exception.Message)")
         }
     }
     return @{
-        Verschoben = $verschoben.Count; Einsortiert = $plan.Einsortiert; Warnungen = $hinweise.Count
-        Dateien = $verschoben.ToArray(); Hinweise = $hinweise.ToArray()
+        Verschoben = $verschoben; Einsortiert = $plan.Einsortiert; Warnungen = $hinweise.Count
+        OcrGespeichert = $ocrGespeichert; OcrUebersprungen = $ocrUebersprungen
+        Dateien = $dateien.ToArray(); Hinweise = $hinweise.ToArray()
     }
 }
 
