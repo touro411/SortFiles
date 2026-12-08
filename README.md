@@ -33,6 +33,14 @@ Erst mit **Angezeigte Kopien löschen …** und deiner Bestätigung entfernst du
 
 Du kannst auch direkt mit `.\delete_duplicates.ps1` in die Duplikatsuche einsteigen. Mit `-InitialPath 'D:\Sammlung'` belegst du den Quellordner vor.
 
+## Office-Dokumente mit IONOS sortieren
+
+1. Öffne **Dateisortierer (Office)** und wähle den Quellordner. Der Sortierer durchsucht auch dessen Unterordner und berücksichtigt unter anderem Word-, Excel-, PowerPoint-, OpenDocument- und PDF-Dateien.
+2. Gib deinen **IONOS API-Token** ein und klicke auf **Office-Vorschau anzeigen**. Als Modell ist [Qwen3.5‑9B](https://docs.ionos.com/cloud/ai/ai-model-hub/models/llms/qwen3-5-9b) voreingestellt. Der Token wird für jede Vorschau neu eingegeben. IONOS erhält die Dateinamen zur Zuordnung. Dateiinhalte und Ordnerpfade bleiben lokal.
+3. Prüfe die Zielpfade und bestätige **Office-Dateien verschieben**. Unter `Officedokumente` stehen die Kategorien `Rechnungen`, `Vermietung`, `Vertraege` und `Sonstige`, jeweils mit einem Jahresordner. Ein Beispiel ist `Officedokumente\Rechnungen\2025\2025-03-14_Stromrechnung.pdf`.
+
+Für den Jahresordner und den Datumspräfix zählt **Inhalt erstellt** aus den Dokumentmetadaten, sofern Windows einen Wert liefert. Sonst zählt das **Änderungsdatum**. Für die Bezeichnung wird der bisherige Dateiname verwendet. Ist ein Zielname bereits belegt, ergänzt der Sortierer eine laufende Nummer.
+
 ## Direkt mit PowerShell sortieren
 
 Öffne Windows PowerShell im Skriptordner. Ersetze den Beispielpfad durch deinen Quellordner. Der erste Aufruf zeigt die Vorschau, der zweite verschiebt die Dateien.

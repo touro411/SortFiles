@@ -28,19 +28,6 @@ $ErrorActionPreference = 'Stop'
 $kultur = [Globalization.CultureInfo]::InvariantCulture
 $nullZeit = [datetime]::FromFileTimeUtc(0)
 
-function Get-MetadatumUtc($eintrag, [string]$feld) {
-    if ($null -eq $eintrag) { return }
-    try {
-        $wert = $eintrag.ExtendedProperty($feld)
-        if ($wert -is [datetime] -and $wert -gt $nullZeit) {
-            # Die Windows-Shell liefert UTC ohne DateTimeKind-Kennzeichnung.
-            return [datetime]::SpecifyKind($wert, [DateTimeKind]::Utc)
-        }
-    } catch [System.Runtime.InteropServices.COMException] {
-        Write-Verbose "Metadatenfeld '$feld' ist nicht lesbar: $_"
-    }
-}
-
 function Get-Sortierdatum([IO.FileInfo]$datei, $eintrag, [string]$typ) {
     if ($typ -eq 'Videos') {
         $mediumErstellt = Get-MetadatumUtc $eintrag 'System.Media.DateEncoded'

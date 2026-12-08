@@ -108,6 +108,7 @@ if (-not $Port -or -not $Sitzung -or -not $Startkennung) { throw 'Startparameter
 $ursprung = "http://127.0.0.1:$Port"
 $sortierer = Join-Path $PSScriptRoot 'Sortiere-Dateien.ps1'
 Import-Module (Join-Path $PSScriptRoot 'Dateipruefung.psm1')
+Import-Module (Join-Path $PSScriptRoot 'OfficeSortierung.psm1')
 $seite = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Oberflaeche.html'))
 $standardordner = if ($Benutzerordner) {
     [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Benutzerordner)) | ConvertFrom-Json
@@ -187,6 +188,7 @@ try {
         else { Start-Process -FilePath (Find-Chrome) -ArgumentList "--new-window `"$adresse`"" }
     }
     $aktiv = $true
+    $officePlan = $null
     $loeschauftragLimit = 131072
     while ($aktiv) {
         $eingang = $listener.BeginGetContext($null, $null)
@@ -218,7 +220,7 @@ try {
             } else {
                 switch ($route) {
                     '/standardordner' { $daten = @{ pfad = ''; eltern = ''; ordner = @($standardordner) } }
-                    { $_ -in '/ordner', '/vorschau', '/verschieben', '/duplikate/suchen', '/duplikate/loeschen' } {
+                    { $_ -in '/ordner', '/vorschau', '/verschieben', '/duplikate/suchen', '/duplikate/loeschen', '/office/vorschau', '/office/verschieben' } {
                         $limit = if ($route -eq '/duplikate/loeschen') { $loeschauftragLimit } else { 131072 }
                         if ($anfrage.ContentLength64 -lt 0 -or $anfrage.ContentLength64 -gt $limit) {
                             throw 'Ungültige Anfragegröße.'
@@ -230,7 +232,34 @@ try {
                             '/vorschau' { $daten = Invoke-Sortierung $text $true }
                             '/verschieben' {
                                 Clear-DuplicateScan
+                                $officePlan = $null
                                 $daten = Invoke-Sortierung $text $false
+                            }
+                            '/office/vorschau' {
+                                $officePlan = $null
+                                try {
+                                    $auftrag = ConvertFrom-Json $text
+                                    $quelle = Resolve-Quellordner $auftrag.pfad
+                                    $vorschau = New-OfficeVorschau $quelle $auftrag.token $auftrag.modell
+                                } finally {
+                                    $text = $null
+                                    $auftrag = $null
+                                }
+                                $officePlan = $vorschau.Plan
+                                $daten = $vorschau.Ergebnis
+                            }
+                            '/office/verschieben' {
+                                $auftrag = ConvertFrom-Json $text
+                                if ($auftrag.confirmed -isnot [bool] -or -not $auftrag.confirmed) {
+                                    throw 'Die Bestätigung zum Verschieben fehlt.'
+                                }
+                                if ($null -eq $officePlan -or $officePlan.Id -cne $auftrag.planId) {
+                                    throw 'Die Office-Vorschau ist nicht mehr aktuell. Erstelle sie erneut.'
+                                }
+                                $plan = $officePlan
+                                $officePlan = $null
+                                Clear-DuplicateScan
+                                $daten = Invoke-OfficeVerschieben $plan
                             }
                             '/duplikate/suchen' {
                                 Clear-DuplicateScan
@@ -243,6 +272,7 @@ try {
                                 $auftrag = ConvertFrom-Json $text
                                 $bestaetigt = $auftrag.confirmed -is [bool] -and $auftrag.confirmed
                                 $daten = Invoke-ConfirmedDeletion -ScanId $auftrag.scanId -Confirmed $bestaetigt -KeepIndices $auftrag.keepIndices
+                                $officePlan = $null
                             }
                         }
                     }

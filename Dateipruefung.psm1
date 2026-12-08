@@ -1,6 +1,6 @@
 ﻿# Auch bei Auswahl des Programmordners muss ein weiterer Start möglich bleiben.
 $programmdateien = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-foreach ($name in 'Start.cmd','Start-Oberflaeche.ps1','Oberflaeche.html','Sortiere-Dateien.ps1','README.md','delete_duplicates.ps1','Dateipruefung.psm1') {
+foreach ($name in 'Start.cmd','Start-Oberflaeche.ps1','Oberflaeche.html','Sortiere-Dateien.ps1','README.md','delete_duplicates.ps1','Dateipruefung.psm1','OfficeSortierung.psm1') {
     [void]$programmdateien.Add((Join-Path $PSScriptRoot $name))
 }
 
@@ -17,6 +17,19 @@ function Get-Quelldateien {
                 elseif (-not $programmdateien.Contains($element.FullName)) { $element }
             }
         } catch { Write-Error "Ordner nicht vollständig lesbar '$($aktuell.FullName)': $_" }
+    }
+}
+
+function Get-MetadatumUtc($eintrag, [string]$feld) {
+    if ($null -eq $eintrag) { return }
+    try {
+        $wert = $eintrag.ExtendedProperty($feld)
+        if ($wert -is [datetime] -and $wert -gt [datetime]::FromFileTimeUtc(0)) {
+            # Die Windows-Shell liefert UTC ohne DateTimeKind-Kennzeichnung.
+            return [datetime]::SpecifyKind($wert, [DateTimeKind]::Utc)
+        }
+    } catch [System.Runtime.InteropServices.COMException] {
+        Write-Verbose "Metadatenfeld '$feld' ist nicht lesbar: $_"
     }
 }
 
@@ -245,4 +258,4 @@ function Clear-DuplicateScan {
     $script:CurrentScan = $null
 }
 
-Export-ModuleMember -Function Get-Quelldateien, Invoke-DuplicateScan, Invoke-ConfirmedDeletion, Clear-DuplicateScan
+Export-ModuleMember -Function Get-Quelldateien, Get-MetadatumUtc, Invoke-DuplicateScan, Invoke-ConfirmedDeletion, Clear-DuplicateScan

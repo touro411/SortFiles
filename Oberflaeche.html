@@ -42,6 +42,8 @@
   button:disabled { opacity: .55; cursor: default }
   :focus-visible { outline: 3px solid #377fe1; outline-offset: 3px }
   .actions { margin-top: 1.4rem }
+  #officeSettings { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: .75rem; margin-top: 1.4rem }
+  #officeSettings input { width: 100% }
   .exit { border: 0; background: transparent; font-size: .92rem }
   .tree { display: grid; grid-template-columns: repeat(auto-fit,minmax(9rem,1fr)); gap: .75rem }
   .branch { background: #f4f7fb; border-radius: .45rem; padding: 1rem }
@@ -66,7 +68,7 @@
   @media (max-width: 38rem) { .tree { grid-template-columns: 1fr } h1 { margin-top: 2rem } }
 </style>
 <main>
-  <header><nav aria-label="Werkzeuge"><button id="sortTool" aria-pressed="true"><span class="folder" aria-hidden="true"></span>Dateisortierer</button><button id="duplicateTool" aria-pressed="false">Duplikatsuche</button></nav><button class="exit" id="exit">Sitzung beenden</button></header>
+  <header><nav aria-label="Werkzeuge"><button id="sortTool" aria-pressed="true"><span class="folder" aria-hidden="true"></span>Dateisortierer</button><button id="duplicateTool" aria-pressed="false">Duplikatsuche</button><button id="officeTool" aria-pressed="false">Dateisortierer (Office)</button></nav><button class="exit" id="exit">Sitzung beenden</button></header>
   <h1 id="title">Dateien sortieren</h1>
   <p class="intro" id="intro">Verschiebe die Dateien eines Ordners samt Unterordnern nach Kategorie, Jahr und Monat.</p>
   <section class="panel" aria-label="Quellordner und Aktionen">
@@ -74,6 +76,11 @@
     <div class="field"><input id="path" placeholder="D:\Sammlung oder \\Server\Freigabe" spellcheck="false" autocomplete="off"><button id="browse">Ordner auswählen …</button></div>
     <div class="actions" id="sortActions"><button id="preview" disabled>Vorschau anzeigen</button><button class="primary" id="move" disabled>Dateien verschieben</button></div>
     <div class="actions" id="duplicateActions" hidden><button class="primary" id="scan" disabled>Duplikate suchen</button></div>
+    <div id="officeSettings" hidden>
+      <div><label for="officeToken">IONOS API-Token</label><input id="officeToken" type="password" autocomplete="off" spellcheck="false"></div>
+      <div><label for="officeModel">IONOS-Modell-ID</label><input id="officeModel" value="Qwen/Qwen3.5-9B" autocomplete="off" spellcheck="false"></div>
+    </div>
+    <div class="actions" id="officeActions" hidden><button id="officePreview" disabled>Office-Vorschau anzeigen</button><button class="primary" id="officeMove" disabled>Office-Dateien verschieben</button></div>
     <p id="status" role="status" aria-live="polite"></p>
   </section>
   <section class="panel" id="result" hidden>
@@ -94,6 +101,12 @@
       <div class="branch"><strong><span class="folder" style="--ink:#7957a2" aria-hidden="true"></span>Videos</strong><span class="sub">JJJJ \ MM</span></div>
       <div class="branch"><strong><span class="folder" style="--ink:#257969" aria-hidden="true"></span>Dokumente</strong><span class="sub">JJJJ \ MM</span></div>
       <div class="branch"><strong><span class="folder" style="--ink:#657286" aria-hidden="true"></span>Andere</strong><span class="sub">JJJJ \ MM</span></div>
+    </div>
+  </section>
+  <section class="panel" id="officeStructure" hidden>
+    <h2>Zielstruktur im Quellordner</h2>
+    <div class="tree">
+      <div class="branch"><strong>Officedokumente</strong><span class="sub">Rechnungen \ JJJJ<br>Vermietung \ JJJJ<br>Vertraege \ JJJJ<br>Sonstige \ JJJJ</span></div>
     </div>
   </section>
 </main>
@@ -124,26 +137,40 @@
   let busy = false;
   let ended = false;
   let scan = null;
+  let officePlan = null;
+  const officeToken = el('officeToken');
+  const officeModel = el('officeModel');
   const sortIntro = el('intro').textContent;
   function resetResults() {
+    officePlan = null;
     scan = null;
     el('result').hidden = el('duplicateResult').hidden = el('deleteActions').hidden = true;
     el('duplicateList').replaceChildren();
     status('');
     controls();
   }
-  function selectTool(duplicates) {
-    el('sortTool').setAttribute('aria-pressed', String(!duplicates));
+  function selectTool(tool) {
+    const duplicates = tool === 'duplicates';
+    const office = tool === 'office';
+    el('sortTool').setAttribute('aria-pressed', String(tool === 'sort'));
     el('duplicateTool').setAttribute('aria-pressed', String(duplicates));
-    el('title').textContent = duplicates ? 'Duplikate finden' : 'Dateien sortieren';
-    el('intro').textContent = duplicates ? 'Die Suche überspringt Webdateien wie HTML, PHP, CSS und JavaScript. Wähle pro Gruppe eine Datei zum Behalten oder behalte alle Dateien der Gruppe.' : sortIntro;
-    el('sortActions').hidden = el('structure').hidden = duplicates;
+    el('officeTool').setAttribute('aria-pressed', String(office));
+    el('title').textContent = duplicates ? 'Duplikate finden' : office ? 'Office-Dokumente sortieren' : 'Dateien sortieren';
+    el('intro').textContent = duplicates
+      ? 'Die Suche überspringt Webdateien wie HTML, PHP, CSS und JavaScript. Wähle pro Gruppe eine Datei zum Behalten oder behalte alle Dateien der Gruppe.'
+      : office ? 'IONOS ordnet die Dokumente anhand ihrer Dateinamen ein. Dateiinhalte und Ordnerpfade bleiben auf diesem Rechner.' : sortIntro;
+    el('sortActions').hidden = el('structure').hidden = tool !== 'sort';
     el('duplicateActions').hidden = !duplicates;
+    el('officeActions').hidden = el('officeSettings').hidden = el('officeStructure').hidden = !office;
+    officeToken.value = '';
     resetResults();
   }
   function controls() {
     const locked = busy || ended || !token;
     path.disabled = el('browse').disabled = el('exit').disabled = el('sortTool').disabled = el('duplicateTool').disabled = locked;
+    el('officeTool').disabled = officeToken.disabled = officeModel.disabled = locked;
+    el('officePreview').disabled = locked || !path.value.trim() || !officeToken.value.trim() || !officeModel.value.trim();
+    el('officeMove').disabled = locked || !officePlan?.Geplant;
     el('scan').disabled = el('preview').disabled = el('move').disabled = locked || !path.value.trim();
     el('deleteCopies').disabled = locked || !scan?.keepIndices.some(index => index >= 0);
     el('duplicateList').disabled = locked;
@@ -277,8 +304,10 @@
         renderDuplicates(data);
         status(route === 'duplikate/suchen' ? 'Suche abgeschlossen.' : 'Löschvorgang abgeschlossen.');
       } else {
-        render(data, route === 'vorschau');
-        status(route === 'vorschau' ? 'Vorschau abgeschlossen.' : 'Sortierung abgeschlossen.');
+        const preview = route === 'vorschau' || route === 'office/vorschau';
+        officePlan = route === 'office/vorschau' ? data : null;
+        render(data, preview);
+        status(preview ? 'Vorschau abgeschlossen.' : 'Sortierung abgeschlossen.');
       }
     } catch (e) { resetResults(); status(e.message, true); }
     finally { busy = false; controls(); }
@@ -363,8 +392,22 @@
     }
   };
   el('exit').onclick = () => run('beenden', 'Sitzung wird beendet …');
-  el('sortTool').onclick = () => selectTool(false);
-  el('duplicateTool').onclick = () => selectTool(true);
+  el('sortTool').onclick = () => selectTool('sort');
+  el('duplicateTool').onclick = () => selectTool('duplicates');
+  el('officeTool').onclick = () => selectTool('office');
+  officeToken.oninput = controls;
+  officeModel.oninput = resetResults;
+  el('officePreview').onclick = () => {
+    const body = JSON.stringify({pfad: path.value.trim(), token: officeToken.value.trim(), modell: officeModel.value.trim()});
+    officeToken.value = '';
+    resetResults();
+    run('office/vorschau', 'IONOS ordnet die Dateinamen zu …', body);
+  };
+  el('officeMove').onclick = () => {
+    if (officePlan && confirm(officePlan.Geplant + ' Office-Dateien wie in der Vorschau verschieben und umbenennen?')) {
+      run('office/verschieben', 'Office-Dateien werden verschoben …', JSON.stringify({planId: officePlan.PlanId, confirmed: true}));
+    }
+  };
   el('scan').onclick = () => { resetResults(); run('duplikate/suchen', 'Dateigrößen und Inhalte werden verglichen …'); };
   el('deleteCopies').onclick = () => {
     if (!scan) return;
@@ -374,7 +417,7 @@
     }
   };
   if (start.has('pfad')) path.value = start.get('pfad');
-  selectTool(start.get('ansicht') === 'duplikate');
+  selectTool(start.get('ansicht') === 'duplikate' ? 'duplicates' : 'sort');
   if (!token) status('Starte den Dateisortierer über Start.cmd.', true);
   controls();
 </script>
