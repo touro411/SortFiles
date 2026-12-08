@@ -287,9 +287,10 @@ function Assert-OfficeQuelldatei($eintrag, [string]$wurzel) {
     }
 }
 
-function Save-OfficePdfOcr($eintrag, [string]$wurzel, [string]$programm, [string]$pdfTextProgramm) {
-    # Gleicher Ordner, damit File.Replace auf demselben Dateisystem arbeitet.
-    $tempStamm = Join-Path ([IO.Path]::GetDirectoryName($eintrag.Von)) ('~$SortFiles-' + [guid]::NewGuid().ToString('N'))
+function Save-OfficePdfOcr($eintrag, [string]$wurzel, [string]$programm, [string]$pdfTextProgramm, [switch]$Kopieren) {
+    # Die OCR-Ausgabe auf demselben Dateisystem wie die endgültige Datei vorbereiten.
+    $ziel = if ($Kopieren) { $eintrag.Nach } else { $eintrag.Von }
+    $tempStamm = Join-Path ([IO.Path]::GetDirectoryName($ziel)) ('~$SortFiles-' + [guid]::NewGuid().ToString('N'))
     $tempPdf = $tempStamm + '.pdf'
     $tempText = $tempStamm + '.txt'
     try {
@@ -331,7 +332,12 @@ function Save-OfficePdfOcr($eintrag, [string]$wurzel, [string]$programm, [string
         if ((Get-FileHash -LiteralPath $eintrag.Von -Algorithm SHA256 -ErrorAction Stop).Hash -cne $eintrag.Hash) {
             throw 'Der Inhalt der PDF hat sich seit der Vorschau geändert.'
         }
-        [IO.File]::Replace($tempPdf, $eintrag.Von, [NullString]::Value)
+        if ($Kopieren) {
+            Assert-OfficeOrdner ([IO.Path]::GetDirectoryName($ziel)) $wurzel
+            [IO.File]::Move($tempPdf, $ziel)
+        } else {
+            [IO.File]::Replace($tempPdf, $eintrag.Von, [NullString]::Value)
+        }
         return $true
     } finally {
         foreach ($tempDatei in $tempPdf, $tempText) {
@@ -341,7 +347,7 @@ function Save-OfficePdfOcr($eintrag, [string]$wurzel, [string]$programm, [string
     }
 }
 
-function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$modell, [bool]$mitInhalt, [bool]$mitOcr, [bool]$ocrSpeichern) {
+function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$modell, [bool]$mitInhalt, [bool]$mitOcr, [bool]$ocrSpeichern, [bool]$kopieren) {
     if ([string]::IsNullOrWhiteSpace($token) -or $token -match '\s') { throw 'Gib einen gültigen IONOS API-Token ein.' }
     if ($modell -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,199}$') { throw 'Gib eine gültige IONOS-Modell-ID ein.' }
 
@@ -382,7 +388,7 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
             $bereitsEinsortiert = $kategorie -and $kategorie.Parent.FullName -eq $officePfad -and
                 $officeKategorien -contains $kategorie.Name -and $datei.Directory.Name -eq $jahr -and
                 $datei.Name.StartsWith($datumText + '_')
-            if ($bereitsEinsortiert -and -not $mitInhalt) {
+            if ($bereitsEinsortiert -and ($kopieren -or -not $mitInhalt)) {
                 $einsortiert++
                 continue
             }
@@ -494,11 +500,11 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
     return @{
         Plan = @{
             Id = $id; Wurzel = $wurzel; Dateien = $dateiplan; Einsortiert = $einsortiert
-            OcrProgramm = $ocrProgramm; PdfTextProgramm = $pdfProgramm; MitOcr = $mitInhalt -and $mitOcr
+            OcrProgramm = $ocrProgramm; PdfTextProgramm = $pdfProgramm; MitOcr = $mitInhalt -and $mitOcr; Kopieren = $kopieren
         }
         Ergebnis = @{
             PlanId = $id; Geplant = @($dateiplan | Where-Object { $_.Von -ne $_.Nach }).Count
-            OcrGeplant = @($dateiplan | Where-Object OcrSpeichern).Count
+            OcrGeplant = @($dateiplan | Where-Object OcrSpeichern).Count; Kopieren = $kopieren
             Einsortiert = $einsortiert; Warnungen = $hinweise.Count
             TextAuszuege = $anzahlAuszuege; MitInhalt = $mitInhalt; OcrAuszuege = $anzahlOcrAuszuege; MitOcr = $mitInhalt -and $mitOcr
             Dateien = @($dateiplan | Select-Object Von, Nach, OcrSpeichern); Hinweise = $hinweise.ToArray()
@@ -510,29 +516,36 @@ function Invoke-OfficeVerschieben($plan) {
     $hinweise = [Collections.Generic.List[string]]::new()
     $dateien = [Collections.Generic.List[object]]::new()
     $verschoben = 0
+    $kopiert = 0
+    $kopieren = [bool]$plan.Kopieren
     $ocrGespeichert = 0
     $ocrUebersprungen = 0
     foreach ($eintrag in $plan.Dateien) {
         try {
             Assert-OfficeQuelldatei $eintrag $plan.Wurzel
-            $wirdVerschoben = $eintrag.Von -ne $eintrag.Nach
-            if ($wirdVerschoben) {
+            $hatZiel = $eintrag.Von -ne $eintrag.Nach
+            if ($hatZiel) {
                 $zielordner = [IO.Path]::GetDirectoryName($eintrag.Nach)
                 Assert-OfficeOrdner $zielordner $plan.Wurzel
                 if (Test-Path -LiteralPath $eintrag.Nach) { throw 'Der Zielpfad ist inzwischen belegt.' }
                 [void][IO.Directory]::CreateDirectory($zielordner)
             }
             $ocrErfolgreich = $false
-            if ($eintrag.OcrSpeichern) {
-                $ocrErfolgreich = Save-OfficePdfOcr $eintrag $plan.Wurzel $plan.OcrProgramm $plan.PdfTextProgramm
+            if ($eintrag.OcrSpeichern -and ($hatZiel -or -not $kopieren)) {
+                $ocrErfolgreich = Save-OfficePdfOcr $eintrag $plan.Wurzel $plan.OcrProgramm $plan.PdfTextProgramm -Kopieren:$kopieren
                 if ($ocrErfolgreich) { $ocrGespeichert++ }
                 else { $ocrUebersprungen++ }
             }
-            if ($wirdVerschoben) {
-                [IO.File]::Move($eintrag.Von, $eintrag.Nach)
-                $verschoben++
+            if ($hatZiel) {
+                if ($kopieren) {
+                    if (-not $ocrErfolgreich) { Copy-Sortierdatei $eintrag.Von $eintrag.Nach }
+                    $kopiert++
+                } else {
+                    [IO.File]::Move($eintrag.Von, $eintrag.Nach)
+                    $verschoben++
+                }
             }
-            if ($wirdVerschoben -or $ocrErfolgreich) {
+            if ($hatZiel -or $ocrErfolgreich) {
                 $dateien.Add([pscustomobject]@{ Von = $eintrag.Von; Nach = $eintrag.Nach; OcrGespeichert = $ocrErfolgreich })
             }
         } catch {
@@ -540,7 +553,8 @@ function Invoke-OfficeVerschieben($plan) {
         }
     }
     return @{
-        Verschoben = $verschoben; Einsortiert = $plan.Einsortiert; Warnungen = $hinweise.Count
+        Verschoben = $verschoben; Kopiert = $kopiert; Kopieren = $kopieren
+        Einsortiert = $plan.Einsortiert; Warnungen = $hinweise.Count
         OcrGespeichert = $ocrGespeichert; OcrUebersprungen = $ocrUebersprungen; MitOcr = $plan.MitOcr
         Dateien = $dateien.ToArray(); Hinweise = $hinweise.ToArray()
     }

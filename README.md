@@ -1,6 +1,6 @@
 ﻿# Dateisortierer für Windows
 
-Der Dateisortierer durchsucht den gewählten Quellordner samt Unterordnern und verschiebt die Dateien nach Kategorie, Jahr und Monat. Für Dateien vom Juli 2025 sieht die Zielstruktur beispielsweise so aus.
+Der Dateisortierer durchsucht den gewählten Quellordner samt Unterordnern und sortiert die Dateien nach Kategorie, Jahr und Monat. Für Dateien vom Juli 2025 sieht die Zielstruktur beispielsweise so aus.
 
 ```text
 Quellordner\
@@ -14,7 +14,7 @@ Quellordner\
 
 1. Doppelklicke auf **Start.cmd** und bestätige die Windows-Abfrage der Benutzerkontensteuerung (UAC). Die CMD-Datei fordert beim Start Administratorrechte für den lokalen Sortierdienst an. Ob Windows einen Dialog zeigt, hängt von den UAC-Einstellungen und den bereits vorhandenen Rechten ab.
 2. Füge in Chrome einen lokalen Pfad wie **D:\Sammlung**, einen Netzlaufwerkspfad wie **Z:\Musik** oder einen UNC-Pfad wie **\\Server\Freigabe\Musik** ins Feld **Quellordner** ein. Auch die Anführungszeichen aus „Als Pfad kopieren“ sind zulässig. Alternativ öffnet **Ordner auswählen …** einen Dialog direkt vor der Seite. Unter **Laufwerke** findest du die verbundenen Laufwerke. Über **Standardordner** öffnest du direkt Dokumente, Downloads, Desktop, Bilder, Musik oder Videos deines Windows-Kontos. Öffne bei Bedarf einen Unterordner und bestätige mit **Diesen Ordner übernehmen**.
-3. Klicke auf **Vorschau anzeigen**, um die geplanten Zielpfade zu prüfen. Die Vorschau liest die Dateien. Alle Änderungen erfolgen erst mit **Dateien verschieben** und deiner Bestätigung.
+3. Aktiviere bei Bedarf **Kopieren**, damit die Originale an ihrem Platz bleiben. Prüfe mit **Vorschau anzeigen** die Zielpfade und bestätige anschließend **Dateien verschieben** oder **Dateien kopieren**.
 4. Über **Sitzung beenden** schließt du den lokalen Dienst. Wenn du nur das Browserfenster schließt, beendet er sich nach 30 Minuten ohne Anfrage.
 
 Voraussetzungen sind Windows, Windows PowerShell 5.1 und Google Chrome. Belasse die Programmdateien zusammen in einem Ordner. Die Webseite und der Sortierdienst laufen auf deinem Rechner.
@@ -37,7 +37,7 @@ Du kannst auch direkt mit `.\delete_duplicates.ps1` in die Duplikatsuche einstei
 
 1. Öffne **Dateisortierer (Office)** und wähle den Quellordner. Der Sortierer durchsucht auch dessen Unterordner und berücksichtigt unter anderem Word-, Excel-, PowerPoint-, OpenDocument- und PDF-Dateien.
 2. Gib deinen **IONOS API-Token** ein und klicke auf **Office-Vorschau anzeigen**. Als Modell ist [Qwen3.5‑9B](https://docs.ionos.com/cloud/ai/ai-model-hub/models/llms/qwen3-5-9b) voreingestellt. Nach der ersten erfolgreichen Vorschau bleibt der Token für die laufende Sitzung im Arbeitsspeicher. Wenn du einen neuen Token eingibst, wird er nach erfolgreicher Vorschau übernommen. IONOS erhält die Dateinamen zur Zuordnung. Die Option **Dokumentinhalt zur Sortierung verwenden** übermittelt zusätzlich bis zu 2.000 Zeichen je lesbarer Datei.
-3. Prüfe die Zielpfade und bestätige **Office-Dateien verschieben**. Unter `Officedokumente` stehen die Kategorien `Rechnungen`, `Vermietung`, `Vertraege` und `Sonstige`, jeweils mit einem Jahresordner. Ein Beispiel ist `Officedokumente\Rechnungen\2025\2025-03-14_Stromrechnung.pdf`.
+3. Aktiviere bei Bedarf **Kopieren** und erstelle eine Office-Vorschau. Prüfe die Zielpfade und bestätige die Aktion. Unter `Officedokumente` stehen die Kategorien `Rechnungen`, `Vermietung`, `Vertraege` und `Sonstige`, jeweils mit einem Jahresordner. Ein Beispiel ist `Officedokumente\Rechnungen\2025\2025-03-14_Stromrechnung.pdf`.
 
 Für den Jahresordner und den Datumspräfix zählt **Inhalt erstellt** aus den Dokumentmetadaten, sofern Windows einen Wert liefert. Sonst zählt das **Änderungsdatum**. Für die Bezeichnung wird der bisherige Dateiname verwendet. Ist ein Zielname bereits belegt, ergänzt der Sortierer eine laufende Nummer.
 
@@ -45,7 +45,7 @@ Die Inhaltsoption unterstützt unter anderem DOCX, XLSX, PPTX, OpenDocument und 
 
 Mit **Lokale OCR für gescannte PDFs** kannst du zusätzlich die Windows-Texterkennung einschalten. Sie liest bis zu drei Seiten für die Zuordnung. IONOS erhält nur den Dateinamen und den Textauszug. Windows benötigt eine installierte OCR-Sprache für das Benutzerprofil. Bei Dateien ohne lesbaren Auszug entscheidet der Dateiname.
 
-Mit **OCR-Textschicht dauerhaft speichern** kannst du Text in gescannten PDFs nach der Vorschau markieren und durchsuchen. Dazu wird das ganze PDF nach deiner Bestätigung lokal verarbeitet. Der Sortierer prüft mit `pdftotext`, ob sich Text aus der fertigen PDF lesen lässt, und ersetzt dann das Original ohne Sicherung. PDFs mit vorhandenem Text oder digitaler Signatur werden von der dauerhaften OCR ausgenommen. Das Ergebnis nennt die Anzahl der gespeicherten Textschichten und mögliche Fehler.
+Mit **OCR-Textschicht dauerhaft speichern** kannst du Text in gescannten PDFs nach der Vorschau markieren und durchsuchen. Dazu wird das ganze PDF nach deiner Bestätigung lokal verarbeitet. Der Sortierer überprüft die Textschicht mit `pdftotext`. Beim Kopieren landet sie in der Zielkopie, beim Verschieben ersetzt die OCR-Version das Original ohne Sicherung. PDFs mit vorhandenem Text oder digitaler Signatur werden von der dauerhaften OCR ausgenommen. Das Ergebnis nennt die Anzahl der gespeicherten Textschichten und mögliche Fehler.
 
 Manche Scanner speichern Bildseiten mit Strukturmarkierungen. Für solche Scans unterstützt die dauerhafte OCR ab OCRmyPDF 17.1 auch dann eine Texterkennung, wenn das PDF als getaggt gekennzeichnet ist.
 
@@ -55,7 +55,7 @@ Mit `& 'C:\Program Files\Tesseract-OCR\tesseract.exe' --list-langs` kannst du di
 
 ## Direkt mit PowerShell sortieren
 
-Öffne Windows PowerShell im Skriptordner. Ersetze den Beispielpfad durch deinen Quellordner. Der erste Aufruf zeigt die Vorschau, der zweite verschiebt die Dateien.
+Öffne Windows PowerShell im Skriptordner. Ersetze den Beispielpfad durch deinen Quellordner. Der erste Aufruf zeigt die Vorschau, der zweite verschiebt die Dateien. Mit `-Kopieren` erstellst du stattdessen Kopien in der Zielstruktur.
 
 ```powershell
 .\Sortiere-Dateien.ps1 -Quellordner 'D:\Sammlung' -WhatIf

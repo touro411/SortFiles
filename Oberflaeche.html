@@ -42,6 +42,8 @@
   button:disabled { opacity: .55; cursor: default }
   :focus-visible { outline: 3px solid #377fe1; outline-offset: 3px }
   .actions { margin-top: 1.4rem }
+  .copyOption { display: inline-flex; align-items: center; gap: .45rem; margin: 0 .4rem; cursor: pointer }
+  .copyOption input { flex: none; min-height: 0 }
   #officeSettings { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: .75rem; margin-top: 1.4rem }
   #officeSettings input:not([type="checkbox"]) { width: 100% }
   .officeContentOption { grid-column: 1 / -1 }
@@ -77,7 +79,10 @@
   <section class="panel" aria-label="Quellordner und Aktionen">
     <label for="path">Quellordner</label>
     <div class="field"><input id="path" placeholder="D:\Sammlung oder \\Server\Freigabe" spellcheck="false" autocomplete="off"><button id="browse">Ordner auswählen …</button></div>
-    <div class="actions" id="sortActions"><button id="preview" disabled>Vorschau anzeigen</button><button class="primary" id="move" disabled>Dateien verschieben</button></div>
+    <div class="actions" id="sortActions">
+      <label class="copyOption"><input id="sortCopy" type="checkbox" autocomplete="off"> Kopieren</label>
+      <button id="preview" disabled>Vorschau anzeigen</button><button class="primary" id="move" disabled>Dateien verschieben</button>
+    </div>
     <div class="actions" id="duplicateActions" hidden><button class="primary" id="scan" disabled>Duplikate suchen</button></div>
     <div id="officeSettings" hidden>
       <div><label for="officeToken">IONOS API-Token</label><input id="officeToken" type="password" autocomplete="off" spellcheck="false"></div>
@@ -95,7 +100,10 @@
         <small id="officeOcrSaveHelp">Macht PDF-Text markierbar und durchsuchbar. Ersetzt die PDF nach deiner Bestätigung ohne Sicherung.</small>
       </div>
     </div>
-    <div class="actions" id="officeActions" hidden><button id="officePreview" disabled>Office-Vorschau anzeigen</button><button class="primary" id="officeMove" disabled>Office-Dateien verschieben</button></div>
+    <div class="actions" id="officeActions" hidden>
+      <label class="copyOption"><input id="officeCopy" type="checkbox" autocomplete="off"> Kopieren</label>
+      <button id="officePreview" disabled>Office-Vorschau anzeigen</button><button class="primary" id="officeMove" disabled>Office-Dateien verschieben</button>
+    </div>
     <p id="status" role="status" aria-live="polite"></p>
   </section>
   <section class="panel" id="result" hidden>
@@ -159,6 +167,8 @@
   const officeContent = el('officeContent');
   const officeOcr = el('officeOcr');
   const officeOcrSave = el('officeOcrSave');
+  const sortCopy = el('sortCopy');
+  const officeCopy = el('officeCopy');
   const sortIntro = el('intro').textContent;
   function resetResults() {
     officePlan = null;
@@ -197,12 +207,15 @@
     const locked = busy || ended || !token;
     path.disabled = el('browse').disabled = el('exit').disabled = el('sortTool').disabled = el('duplicateTool').disabled = locked;
     el('officeTool').disabled = officeToken.disabled = officeModel.disabled = officeContent.disabled = locked;
+    sortCopy.disabled = officeCopy.disabled = locked;
+    el('move').textContent = sortCopy.checked ? 'Dateien kopieren' : 'Dateien verschieben';
     officeOcr.disabled = locked || !officeContent.checked;
     officeOcrSave.disabled = officeOcr.disabled || !officeOcr.checked;
     officeToken.placeholder = officeHasToken ? 'Für diese Sitzung hinterlegt' : '';
     el('officePreview').disabled = locked || !path.value.trim() || !(officeHasToken || officeToken.value.trim()) || !officeModel.value.trim();
     el('officeMove').disabled = locked || !(officePlan?.Geplant || officePlan?.OcrGeplant);
-    el('officeMove').textContent = officePlan?.OcrGeplant ? 'Office-Vorschau ausführen …' : 'Office-Dateien verschieben';
+    el('officeMove').textContent = officePlan?.OcrGeplant ? 'Office-Vorschau ausführen …'
+      : officeCopy.checked ? 'Office-Dateien kopieren' : 'Office-Dateien verschieben';
     el('scan').disabled = el('preview').disabled = el('move').disabled = locked || !path.value.trim();
     el('deleteCopies').disabled = locked || !scan?.keepIndices.some(index => index >= 0);
     el('duplicateList').disabled = locked;
@@ -220,9 +233,10 @@
     return data;
   }
   function render(data, preview) {
-    const count = preview ? data.Geplant : data.Verschoben;
+    const count = preview ? data.Geplant : data.Kopieren ? data.Kopiert : data.Verschoben;
+    const action = data.Kopieren ? (preview ? ' zum Kopieren' : ' kopiert') : (preview ? ' zum Verschieben' : ' verschoben');
     el('resultTitle').textContent = preview ? 'Vorschau' : 'Ergebnis';
-    el('summary').textContent = count + (preview ? ' zum Verschieben' : ' verschoben') + ' · ' + data.Einsortiert + ' bereits einsortiert · ' + data.Warnungen + ' Hinweise';
+    el('summary').textContent = count + action + ' · ' + data.Einsortiert + ' bereits einsortiert · ' + data.Warnungen + ' Hinweise';
     if (data.MitInhalt) el('summary').textContent += ' · ' + data.TextAuszuege + ' mit Textauszug bewertet';
     if (preview && data.MitOcr) el('summary').textContent += ' · ' + data.OcrAuszuege + ' per OCR für die Zuordnung gelesen';
     if (data.OcrGeplant) el('summary').textContent += ' · ' + data.OcrGeplant + ' zur OCR-Speicherung vorgesehen';
@@ -238,7 +252,8 @@
       if (item.OcrSpeichern || item.OcrGespeichert) {
         const info = document.createElement('small');
         info.style.display = 'block';
-        info.textContent = item.OcrGespeichert ? 'OCR-Textschicht gespeichert' : 'OCR-Textschicht speichern';
+        info.textContent = item.OcrGespeichert ? 'OCR-Textschicht gespeichert'
+          : data.Kopieren ? 'OCR-Textschicht in der Kopie speichern' : 'OCR-Textschicht speichern';
         ziel.append(info);
       }
     }
@@ -350,7 +365,7 @@
         renderDuplicates(data);
         status(route === 'duplikate/suchen' ? 'Suche abgeschlossen.' : 'Löschvorgang abgeschlossen.');
       } else {
-        const preview = route === 'vorschau' || route === 'office/vorschau';
+        const preview = route === 'vorschau' || route === 'kopiervorschau' || route === 'office/vorschau';
         officePlan = route === 'office/vorschau' ? data : null;
         if (officePlan) {
           officeHasToken = true;
@@ -435,10 +450,14 @@
     picker.close();
   };
   el('cancel').onclick = () => picker.close();
-  el('preview').onclick = () => run('vorschau', 'Dateien werden geprüft …');
+  sortCopy.onchange = resetResults;
+  officeCopy.onchange = resetResults;
+  el('preview').onclick = () => run(sortCopy.checked ? 'kopiervorschau' : 'vorschau', 'Dateien werden geprüft …');
   el('move').onclick = () => {
-    if (confirm('Alle sortierbaren Dateien in diesem Ordner und seinen Unterordnern jetzt verschieben? Audiodateien bleiben an ihrem Platz. Unbekannte Dateitypen kommen in „Andere“.\n\n' + path.value.trim())) {
-      run('verschieben', 'Dateien werden verschoben …');
+    const action = sortCopy.checked ? 'kopieren' : 'verschieben';
+    if (confirm('Alle sortierbaren Dateien in diesem Ordner und seinen Unterordnern jetzt ' + action +
+        '? Audiodateien bleiben an ihrem Platz. Unbekannte Dateitypen kommen in „Andere“.\n\n' + path.value.trim())) {
+      run(action, sortCopy.checked ? 'Dateien werden kopiert …' : 'Dateien werden verschoben …');
     }
   };
   el('exit').onclick = () => run('beenden', 'Sitzung wird beendet …');
@@ -459,7 +478,8 @@
   el('officePreview').onclick = () => {
     const body = JSON.stringify({
       pfad: path.value.trim(), token: officeToken.value.trim(), modell: officeModel.value.trim(),
-      mitInhalt: officeContent.checked, mitOcr: officeOcr.checked, ocrSpeichern: officeOcrSave.checked
+      mitInhalt: officeContent.checked, mitOcr: officeOcr.checked, ocrSpeichern: officeOcrSave.checked,
+      kopieren: officeCopy.checked
     });
     resetResults();
     run('office/vorschau', 'IONOS ordnet die Dokumente zu …', body);
@@ -467,10 +487,14 @@
   el('officeMove').onclick = () => {
     if (!officePlan) return;
     const ocrBestaetigt = officePlan.OcrGeplant > 0;
-    const hinweis = ocrBestaetigt
-      ? 'Bis zu ' + officePlan.OcrGeplant + ' PDF-Originale mit der durchsuchbaren OCR-Version ohne Sicherung überschreiben?\n\n' +
-        officePlan.Geplant + ' Dateien werden wie in der Vorschau verschoben.'
-      : officePlan.Geplant + ' Office-Dateien wie in der Vorschau verschieben und umbenennen?';
+    const kopieren = officePlan.Kopieren;
+    const aktion = kopieren ? 'kopieren' : 'verschieben';
+    let hinweis = officePlan.Geplant + ' Office-Dateien wie in der Vorschau ' + aktion + '?';
+    if (ocrBestaetigt) {
+      hinweis += '\n\n' + (kopieren
+        ? 'Bis zu ' + officePlan.OcrGeplant + ' PDF-Kopien erhalten eine durchsuchbare OCR-Textschicht.'
+        : 'Bis zu ' + officePlan.OcrGeplant + ' PDF-Originale werden mit der durchsuchbaren OCR-Version ohne Sicherung überschrieben.');
+    }
     if (confirm(hinweis)) {
       run('office/verschieben', 'Office-Vorschau wird ausgeführt …', JSON.stringify({planId: officePlan.PlanId, confirmed: true, ocrBestaetigt}));
     }

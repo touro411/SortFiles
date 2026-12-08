@@ -14,9 +14,27 @@ function Get-Quelldateien {
             foreach ($element in $aktuell.EnumerateFileSystemInfos()) {
                 if (($element.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $element.LinkType) { continue }
                 if ($element -is [IO.DirectoryInfo]) { $offen.Push($element) }
-                elseif (-not $programmdateien.Contains($element.FullName)) { $element }
+                elseif ($element.Name -notlike '~$SortFiles-*' -and -not $programmdateien.Contains($element.FullName)) { $element }
             }
         } catch { Write-Error "Ordner nicht vollständig lesbar '$($aktuell.FullName)': $_" }
+    }
+}
+
+function Copy-Sortierdatei([string]$quelle, [string]$ziel) {
+    # Die vollständige Kopie im Zielordner veröffentlichen, ohne belegte Namen zu ersetzen.
+    $temp = Join-Path ([IO.Path]::GetDirectoryName($ziel)) ('~$SortFiles-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::Copy($quelle, $temp)
+        [IO.File]::Move($temp, $ziel)
+    } finally {
+        try {
+            if ([IO.File]::Exists($temp)) {
+                $attribute = [IO.File]::GetAttributes($temp)
+                [IO.File]::SetAttributes($temp, $attribute -band (-bnot [IO.FileAttributes]::ReadOnly))
+                [IO.File]::Delete($temp)
+            }
+        }
+        catch { Write-Verbose $_.Exception.Message }
     }
 }
 
@@ -258,4 +276,4 @@ function Clear-DuplicateScan {
     $script:CurrentScan = $null
 }
 
-Export-ModuleMember -Function Get-Quelldateien, Get-MetadatumUtc, Invoke-DuplicateScan, Invoke-ConfirmedDeletion, Clear-DuplicateScan
+Export-ModuleMember -Function Get-Quelldateien, Copy-Sortierdatei, Get-MetadatumUtc, Invoke-DuplicateScan, Invoke-ConfirmedDeletion, Clear-DuplicateScan

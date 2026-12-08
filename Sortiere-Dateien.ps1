@@ -21,7 +21,8 @@ param(
     [ValidateNotNullOrEmpty()]
     [string]$Quellordner,
     [switch]$Vorschau,
-    [switch]$PassThru
+    [switch]$PassThru,
+    [switch]$Kopieren
 )
 
 $ErrorActionPreference = 'Stop'
@@ -182,12 +183,18 @@ foreach ($datei in $dateien) {
         }
 
         $datum = $auswahl.Datum.ToString('dd.MM.yyyy', $kultur)
-        $aktion = "Nach '$ziel' verschieben ($($auswahl.Quelle) $datum)"
+        $vorgang = if ($Kopieren) { 'kopieren' } else { 'verschieben' }
+        $aktion = "Nach '$ziel' $vorgang ($($auswahl.Quelle) $datum)"
         $status = 'Geplant'
         if (-not $Vorschau -and $PSCmdlet.ShouldProcess($datei.FullName, $aktion)) {
             [void][IO.Directory]::CreateDirectory($zielordner)
-            [IO.File]::Move($datei.FullName, $ziel)
-            $status = 'Verschoben'
+            if ($Kopieren) {
+                Copy-Sortierdatei $datei.FullName $ziel
+                $status = 'Kopiert'
+            } else {
+                [IO.File]::Move($datei.FullName, $ziel)
+                $status = 'Verschoben'
+            }
         } elseif (-not ($Vorschau -or $WhatIfPreference)) {
             continue
         }

@@ -159,14 +159,14 @@ function Get-Ordnerauswahl([string]$pfad) {
     return @{ pfad = $ordner.FullName; eltern = [string]$ordner.Parent.FullName; ordner = $kinder }
 }
 
-function Invoke-Sortierung([string]$pfad, [bool]$vorschau) {
+function Invoke-Sortierung([string]$pfad, [bool]$vorschau, [bool]$kopieren) {
     $pfad = (Resolve-Quellordner $pfad).FullName
     $daten = [ordered]@{
-        Geplant = 0; Verschoben = 0; Einsortiert = 0; Warnungen = 0
+        Geplant = 0; Verschoben = 0; Kopiert = 0; Einsortiert = 0; Warnungen = 0; Kopieren = $kopieren
         Dateien = [Collections.Generic.List[object]]::new()
         Hinweise = [Collections.Generic.List[string]]::new()
     }
-    & $sortierer -Quellordner $pfad -Vorschau:$vorschau -PassThru -Confirm:$false 3>&1 | ForEach-Object {
+    & $sortierer -Quellordner $pfad -Vorschau:$vorschau -Kopieren:$kopieren -PassThru -Confirm:$false 3>&1 | ForEach-Object {
         if ($_ -is [Management.Automation.WarningRecord]) {
             $daten.Warnungen++
             if ($daten.Hinweise.Count -lt 100) { $daten.Hinweise.Add($_.Message) }
@@ -222,7 +222,7 @@ try {
                 switch ($route) {
                     '/standardordner' { $daten = @{ pfad = ''; eltern = ''; ordner = @($standardordner) } }
                     '/office/tokenstatus' { $daten = @{ tokenVorhanden = [bool]$officeToken } }
-                    { $_ -in '/ordner', '/vorschau', '/verschieben', '/duplikate/suchen', '/duplikate/loeschen', '/office/vorschau', '/office/verschieben' } {
+                    { $_ -in '/ordner', '/vorschau', '/kopiervorschau', '/verschieben', '/kopieren', '/duplikate/suchen', '/duplikate/loeschen', '/office/vorschau', '/office/verschieben' } {
                         $limit = if ($route -eq '/duplikate/loeschen') { $loeschauftragLimit } else { 131072 }
                         if ($anfrage.ContentLength64 -lt 0 -or $anfrage.ContentLength64 -gt $limit) {
                             throw 'Ungültige Anfragegröße.'
@@ -232,10 +232,11 @@ try {
                         switch ($route) {
                             '/ordner' { $daten = Get-Ordnerauswahl $text }
                             '/vorschau' { $daten = Invoke-Sortierung $text $true }
-                            '/verschieben' {
+                            '/kopiervorschau' { $daten = Invoke-Sortierung $text $true $true }
+                            { $_ -in '/verschieben', '/kopieren' } {
                                 Clear-DuplicateScan
                                 $officePlan = $null
-                                $daten = Invoke-Sortierung $text $false
+                                $daten = Invoke-Sortierung $text $false ($route -eq '/kopieren')
                             }
                             '/office/vorschau' {
                                 $officePlan = $null
@@ -247,7 +248,8 @@ try {
                                     $mitInhalt = $auftrag.mitInhalt -is [bool] -and $auftrag.mitInhalt
                                     $mitOcr = $auftrag.mitOcr -is [bool] -and $auftrag.mitOcr
                                     $ocrSpeichern = $auftrag.ocrSpeichern -is [bool] -and $auftrag.ocrSpeichern
-                                    $vorschau = New-OfficeVorschau $quelle $vorschauToken $auftrag.modell $mitInhalt $mitOcr $ocrSpeichern
+                                    $kopieren = $auftrag.kopieren -is [bool] -and $auftrag.kopieren
+                                    $vorschau = New-OfficeVorschau $quelle $vorschauToken $auftrag.modell $mitInhalt $mitOcr $ocrSpeichern $kopieren
                                     $officeToken = $vorschauToken
                                 } finally {
                                     $text = $null
@@ -261,13 +263,13 @@ try {
                             '/office/verschieben' {
                                 $auftrag = ConvertFrom-Json $text
                                 if ($auftrag.confirmed -isnot [bool] -or -not $auftrag.confirmed) {
-                                    throw 'Die Bestätigung zum Verschieben fehlt.'
+                                    throw 'Die Bestätigung für die Office-Vorschau fehlt.'
                                 }
                                 if ($null -eq $officePlan -or $officePlan.Id -cne $auftrag.planId) {
                                     throw 'Die Office-Vorschau ist nicht mehr aktuell. Erstelle sie erneut.'
                                 }
                                 if ($officePlan.OcrProgramm -and ($auftrag.ocrBestaetigt -isnot [bool] -or -not $auftrag.ocrBestaetigt)) {
-                                    throw 'Die Bestätigung zum Überschreiben der PDF-Originale fehlt.'
+                                    throw 'Die Bestätigung zum Speichern der OCR-Textschicht fehlt.'
                                 }
                                 $plan = $officePlan
                                 $officePlan = $null
