@@ -43,7 +43,10 @@
   :focus-visible { outline: 3px solid #377fe1; outline-offset: 3px }
   .actions { margin-top: 1.4rem }
   #officeSettings { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: .75rem; margin-top: 1.4rem }
-  #officeSettings input { width: 100% }
+  #officeSettings input:not([type="checkbox"]) { width: 100% }
+  .officeContentOption { grid-column: 1 / -1 }
+  .officeContentOption label { display: flex; align-items: center; gap: .55rem; margin-bottom: .2rem }
+  .officeContentOption input { flex: none; min-height: 0 }
   .exit { border: 0; background: transparent; font-size: .92rem }
   .tree { display: grid; grid-template-columns: repeat(auto-fit,minmax(9rem,1fr)); gap: .75rem }
   .branch { background: #f4f7fb; border-radius: .45rem; padding: 1rem }
@@ -79,6 +82,10 @@
     <div id="officeSettings" hidden>
       <div><label for="officeToken">IONOS API-Token</label><input id="officeToken" type="password" autocomplete="off" spellcheck="false"></div>
       <div><label for="officeModel">IONOS-Modell-ID</label><input id="officeModel" value="Qwen/Qwen3.5-9B" autocomplete="off" spellcheck="false"></div>
+      <div class="officeContentOption">
+        <label><input id="officeContent" type="checkbox" autocomplete="off" aria-describedby="officeContentHelp"> Dokumentinhalt zur Sortierung verwenden</label>
+        <small id="officeContentHelp">Bei Aktivierung sendet die Vorschau zusätzlich bis zu 2.000 Zeichen je lesbarer Datei an IONOS.</small>
+      </div>
     </div>
     <div class="actions" id="officeActions" hidden><button id="officePreview" disabled>Office-Vorschau anzeigen</button><button class="primary" id="officeMove" disabled>Office-Dateien verschieben</button></div>
     <p id="status" role="status" aria-live="polite"></p>
@@ -140,6 +147,7 @@
   let officePlan = null;
   const officeToken = el('officeToken');
   const officeModel = el('officeModel');
+  const officeContent = el('officeContent');
   const sortIntro = el('intro').textContent;
   function resetResults() {
     officePlan = null;
@@ -158,17 +166,18 @@
     el('title').textContent = duplicates ? 'Duplikate finden' : office ? 'Office-Dokumente sortieren' : 'Dateien sortieren';
     el('intro').textContent = duplicates
       ? 'Die Suche überspringt Webdateien wie HTML, PHP, CSS und JavaScript. Wähle pro Gruppe eine Datei zum Behalten oder behalte alle Dateien der Gruppe.'
-      : office ? 'IONOS ordnet die Dokumente anhand ihrer Dateinamen ein. Dateiinhalte und Ordnerpfade bleiben auf diesem Rechner.' : sortIntro;
+      : office ? 'IONOS ordnet die Dokumente anhand ihrer Dateinamen und auf Wunsch anhand kurzer Textauszüge ein.' : sortIntro;
     el('sortActions').hidden = el('structure').hidden = tool !== 'sort';
     el('duplicateActions').hidden = !duplicates;
     el('officeActions').hidden = el('officeSettings').hidden = el('officeStructure').hidden = !office;
     officeToken.value = '';
+    officeContent.checked = false;
     resetResults();
   }
   function controls() {
     const locked = busy || ended || !token;
     path.disabled = el('browse').disabled = el('exit').disabled = el('sortTool').disabled = el('duplicateTool').disabled = locked;
-    el('officeTool').disabled = officeToken.disabled = officeModel.disabled = locked;
+    el('officeTool').disabled = officeToken.disabled = officeModel.disabled = officeContent.disabled = locked;
     el('officePreview').disabled = locked || !path.value.trim() || !officeToken.value.trim() || !officeModel.value.trim();
     el('officeMove').disabled = locked || !officePlan?.Geplant;
     el('scan').disabled = el('preview').disabled = el('move').disabled = locked || !path.value.trim();
@@ -191,6 +200,7 @@
     const count = preview ? data.Geplant : data.Verschoben;
     el('resultTitle').textContent = preview ? 'Vorschau' : 'Ergebnis';
     el('summary').textContent = count + (preview ? ' zum Verschieben' : ' verschoben') + ' · ' + data.Einsortiert + ' bereits einsortiert · ' + data.Warnungen + ' Hinweise';
+    if (data.MitInhalt) el('summary').textContent += ' · ' + data.TextAuszuege + ' mit Textauszug bewertet';
     const rows = document.querySelector('tbody');
     rows.replaceChildren();
     for (const item of data.Dateien) {
@@ -397,11 +407,12 @@
   el('officeTool').onclick = () => selectTool('office');
   officeToken.oninput = controls;
   officeModel.oninput = resetResults;
+  officeContent.onchange = resetResults;
   el('officePreview').onclick = () => {
-    const body = JSON.stringify({pfad: path.value.trim(), token: officeToken.value.trim(), modell: officeModel.value.trim()});
+    const body = JSON.stringify({pfad: path.value.trim(), token: officeToken.value.trim(), modell: officeModel.value.trim(), mitInhalt: officeContent.checked});
     officeToken.value = '';
     resetResults();
-    run('office/vorschau', 'IONOS ordnet die Dateinamen zu …', body);
+    run('office/vorschau', 'IONOS ordnet die Dokumente zu …', body);
   };
   el('officeMove').onclick = () => {
     if (officePlan && confirm(officePlan.Geplant + ' Office-Dateien wie in der Vorschau verschieben und umbenennen?')) {
