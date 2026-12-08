@@ -66,7 +66,7 @@ Falls die Ausführung lokaler Skripte deaktiviert ist, kannst du sie für das ak
 
 ## Sortierregeln
 
-- **Bilder** umfassen unter anderem JPG, PNG, HEIC und Kamera-Rohbilder wie NEF und CR3.
+- **Bilder** umfassen unter anderem JPG, PNG, HEIC und Kamera-Rohbilder wie RAW, DNG, NEF und CR3.
 - **Videos** umfassen unter anderem MP4, MOV, AVI und MKV.
 - **Dokumente** umfassen unter anderem PDF, Word-, Excel-, PowerPoint- und OpenDocument-Dateien sowie TXT, Markdown, CSV und RTF.
 - **Audiodateien** wie MP3, WAV, FLAC, M4A und OGG bleiben in ihrem bisherigen Ordner. Der Sortierer erkennt sie an der Dateiendung.

@@ -70,7 +70,7 @@ $endungen = [ordered]@{
         '.tif', '.tiff', '.heic', '.heif', '.hif', '.avif', '.webp', '.jxl',
         '.jp2', '.j2k', '.jxr', '.ico', '.svg', '.svgz', '.psd', '.psb'
         # Kamera-Rohbilder
-        '.dng', '.cr2', '.cr3', '.crw', '.nef', '.nrw', '.arw', '.srf', '.sr2',
+        '.raw', '.dng', '.cr2', '.cr3', '.crw', '.nef', '.nrw', '.arw', '.srf', '.sr2',
         '.raf', '.orf', '.ori', '.rw2', '.pef', '.srw', '.3fr', '.fff', '.iiq', '.rwl'
     )
     Videos = @(
