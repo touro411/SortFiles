@@ -41,7 +41,9 @@ Du kannst auch direkt mit `.\delete_duplicates.ps1` in die Duplikatsuche einstei
 
 Für den Jahresordner und den Datumspräfix zählt **Inhalt erstellt** aus den Dokumentmetadaten, sofern Windows einen Wert liefert. Sonst zählt das **Änderungsdatum**. Für die Bezeichnung wird der bisherige Dateiname verwendet. Ist ein Zielname bereits belegt, ergänzt der Sortierer eine laufende Nummer.
 
-Die Inhaltsoption unterstützt unter anderem DOCX, XLSX, PPTX, OpenDocument und CSV. PDFs mit Textschicht werden auf den ersten drei Seiten gelesen, wenn `pdftotext.exe` im Windows-Suchpfad oder in der Standardinstallation von Git für Windows verfügbar ist. Bei Scans, älteren Binärformaten wie DOC oder anderen Dateien ohne lesbaren Auszug entscheidet der Dateiname. Bereits einsortierte Dateien können mit einem lesbaren Auszug erneut bewertet werden.
+Die Inhaltsoption unterstützt unter anderem DOCX, XLSX, PPTX, OpenDocument und CSV. PDFs mit Textschicht werden auf den ersten drei Seiten gelesen, wenn `pdftotext.exe` im Windows-Suchpfad oder in der Standardinstallation von Git für Windows verfügbar ist. Bereits einsortierte Dateien können mit einem lesbaren Auszug erneut bewertet werden.
+
+Mit **Lokale OCR für gescannte PDFs** kannst du zusätzlich die Windows-Texterkennung einschalten. Sie verarbeitet bis zu drei Seiten, wenn sich beim ersten Versuch kein Text auslesen lässt. Die PDF bleibt unverändert. IONOS erhält nur den Dateinamen und den erkannten Textauszug. Windows benötigt eine installierte OCR-Sprache für das Benutzerprofil. Bei Dateien ohne lesbaren Auszug entscheidet der Dateiname.
 
 ## Direkt mit PowerShell sortieren
 

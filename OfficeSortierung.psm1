@@ -33,6 +33,56 @@ function Read-PdfAuszug([string]$pfad, [string]$programm) {
     }
 }
 
+function Wait-OfficeWinRt($vorgang, [type]$ergebnistyp) {
+    if ($ergebnistyp) {
+        $task = $winRtAsTask.MakeGenericMethod($ergebnistyp).Invoke($null, @($vorgang))
+    } else {
+        $task = $winRtActionAsTask.Invoke($null, @($vorgang))
+    }
+    if (-not $task.Wait(15000)) { throw 'Zeitüberschreitung bei der lokalen PDF-Texterkennung.' }
+    if ($ergebnistyp) { return $task.Result }
+}
+
+function Read-PdfOcrAuszug([string]$pfad, $ocrEngine) {
+    $dateityp = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]
+    $pdfTyp = [Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType=WindowsRuntime]
+    $decoderTyp = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
+    $bitmapTyp = [Windows.Graphics.Imaging.SoftwareBitmap, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
+    $ocrErgebnisTyp = [Windows.Media.Ocr.OcrResult, Windows.Foundation, ContentType=WindowsRuntime]
+    $datei = Wait-OfficeWinRt ($dateityp::GetFileFromPathAsync($pfad)) $dateityp
+    $pdf = Wait-OfficeWinRt ($pdfTyp::LoadFromFileAsync($datei)) $pdfTyp
+    $grenze = [Math]::Min(2200, [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]::MaxImageDimension)
+    $auszug = [Text.StringBuilder]::new()
+    for ($index = 0; $index -lt [Math]::Min(3, $pdf.PageCount); $index++) {
+        $seite = $pdf.GetPage($index)
+        $bildstrom = $null
+        $bitmap = $null
+        try {
+            $bildstrom = [Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType=WindowsRuntime]::new()
+            $optionen = [Windows.Data.Pdf.PdfPageRenderOptions, Windows.Data.Pdf, ContentType=WindowsRuntime]::new()
+            $faktor = $grenze / [Math]::Max($seite.Size.Width, $seite.Size.Height)
+            $optionen.DestinationWidth = [uint32][Math]::Max(1, [Math]::Floor($seite.Size.Width * $faktor))
+            $optionen.DestinationHeight = [uint32][Math]::Max(1, [Math]::Floor($seite.Size.Height * $faktor))
+            Wait-OfficeWinRt ($seite.RenderToStreamAsync($bildstrom, $optionen))
+            $bildstrom.Seek(0)
+            $decoder = Wait-OfficeWinRt ($decoderTyp::CreateAsync($bildstrom)) $decoderTyp
+            $bitmap = Wait-OfficeWinRt ($decoder.GetSoftwareBitmapAsync()) $bitmapTyp
+            $ergebnis = Wait-OfficeWinRt ($ocrEngine.RecognizeAsync($bitmap)) $ocrErgebnisTyp
+            $text = $ergebnis.Text.Trim()
+            if ($text) {
+                if ($auszug.Length) { [void]$auszug.Append(' ') }
+                [void]$auszug.Append($text, 0, [Math]::Min($text.Length, $textLimit - $auszug.Length))
+                if ($auszug.Length -ge $textLimit - 1) { break }
+            }
+        } finally {
+            if ($null -ne $bitmap) { $bitmap.Dispose() }
+            if ($null -ne $bildstrom) { $bildstrom.Dispose() }
+            $seite.Dispose()
+        }
+    }
+    return $auszug.ToString()
+}
+
 function Get-OfficeAuszug([IO.FileInfo]$datei, [string]$pdfProgramm) {
     try {
         switch -Regex ($datei.Extension) {
@@ -169,7 +219,7 @@ function Assert-OfficeOrdner([string]$pfad, [string]$wurzel) {
     }
 }
 
-function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$modell, [bool]$mitInhalt) {
+function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$modell, [bool]$mitInhalt, [bool]$mitOcr) {
     if ([string]::IsNullOrWhiteSpace($token) -or $token -match '\s') { throw 'Gib einen gültigen IONOS API-Token ein.' }
     if ($modell -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,199}$') { throw 'Gib eine gültige IONOS-Modell-ID ein.' }
 
@@ -223,6 +273,8 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
     $ziele = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $dateiplan = [Collections.Generic.List[object]]::new()
     $anzahlAuszuege = 0
+    $anzahlOcrAuszuege = 0
+    $ocrEngine = $null
     $gruppengroesse = 30
     $pdfProgramm = ''
     if ($mitInhalt) {
@@ -233,8 +285,25 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
             $gitPdfProgramm = Join-Path $env:ProgramFiles 'Git\mingw64\bin\pdftotext.exe'
             if ([IO.File]::Exists($gitPdfProgramm)) { $pdfProgramm = $gitPdfProgramm }
         }
-        if (-not $pdfProgramm -and '.pdf' -in $kandidaten.Datei.Extension) {
-            $hinweise.Add('Für PDF-Textauszüge wird pdftotext benötigt. PDFs wurden anhand ihres Dateinamens zugeordnet.')
+        if ('.pdf' -in $kandidaten.Datei.Extension) {
+            if ($mitOcr) {
+                try {
+                    Add-Type -AssemblyName System.Runtime.WindowsRuntime -ErrorAction Stop
+                    $winRtAsTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+                        $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and
+                        $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+                    } | Select-Object -First 1
+                    $aktionTyp = [Windows.Foundation.IAsyncAction, Windows.Foundation, ContentType=WindowsRuntime]
+                    $winRtActionAsTask = [System.WindowsRuntimeSystemExtensions].GetMethod('AsTask', [type[]]@($aktionTyp))
+                    $ocrEngine = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]::TryCreateFromUserProfileLanguages()
+                } catch { Write-Verbose $_.Exception.Message }
+                if (-not $ocrEngine) {
+                    $hinweise.Add('Die lokale Windows-OCR ist nicht verfügbar. Prüfe, ob eine OCR-Sprache für das Windows-Benutzerprofil installiert ist.')
+                }
+            }
+            if (-not $pdfProgramm -and -not $ocrEngine) {
+                $hinweise.Add('Für PDF-Textauszüge wird pdftotext benötigt. PDFs wurden anhand ihres Dateinamens zugeordnet.')
+            }
         }
     }
     for ($start = 0; $start -lt $kandidaten.Count; $start += $gruppengroesse) {
@@ -246,6 +315,15 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
                 $datei = Get-Item -LiteralPath $kandidat.Datei.FullName -Force -ErrorAction SilentlyContinue
                 if ($datei -isnot [IO.FileInfo] -or $datei.LinkType) { continue }
                 $auszug = ([string](Get-OfficeAuszug $datei $pdfProgramm) -replace '\s+', ' ').Trim()
+                if (-not $auszug -and $ocrEngine -and $datei.Extension -eq '.pdf') {
+                    try {
+                        $auszug = ([string](Read-PdfOcrAuszug $datei.FullName $ocrEngine) -replace '\s+', ' ').Trim()
+                        if ($auszug) { $anzahlOcrAuszuege++ }
+                    } catch {
+                        $hinweise.Add("Lokale OCR konnte '$($datei.Name)' nicht lesen. Es gilt der Dateiname.")
+                        Write-Verbose $_.Exception.Message
+                    }
+                }
                 if ($auszug) {
                     $kandidat.Textauszug = $auszug -replace '[\uD800-\uDBFF]$', ''
                     $anzahlAuszuege++
@@ -287,7 +365,7 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
         Plan = @{ Id = $id; Wurzel = $wurzel; Dateien = $dateiplan; Einsortiert = $einsortiert }
         Ergebnis = @{
             PlanId = $id; Geplant = $dateiplan.Count; Einsortiert = $einsortiert; Warnungen = $hinweise.Count
-            TextAuszuege = $anzahlAuszuege; MitInhalt = $mitInhalt
+            TextAuszuege = $anzahlAuszuege; MitInhalt = $mitInhalt; OcrAuszuege = $anzahlOcrAuszuege; MitOcr = $mitInhalt -and $mitOcr
             Dateien = @($dateiplan | Select-Object Von, Nach); Hinweise = $hinweise.ToArray()
         }
     }

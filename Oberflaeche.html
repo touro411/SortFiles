@@ -86,6 +86,10 @@
         <label><input id="officeContent" type="checkbox" autocomplete="off" aria-describedby="officeContentHelp"> Dokumentinhalt zur Sortierung verwenden</label>
         <small id="officeContentHelp">Bei Aktivierung sendet die Vorschau zusätzlich bis zu 2.000 Zeichen je lesbarer Datei an IONOS.</small>
       </div>
+      <div class="officeContentOption">
+        <label><input id="officeOcr" type="checkbox" autocomplete="off" aria-describedby="officeOcrHelp" disabled> Lokale OCR für gescannte PDFs</label>
+        <small id="officeOcrHelp">Mit aktivierter Inhaltsprüfung liest Windows die ersten drei Seiten, wenn sich daraus kein PDF-Text auslesen lässt.</small>
+      </div>
     </div>
     <div class="actions" id="officeActions" hidden><button id="officePreview" disabled>Office-Vorschau anzeigen</button><button class="primary" id="officeMove" disabled>Office-Dateien verschieben</button></div>
     <p id="status" role="status" aria-live="polite"></p>
@@ -148,6 +152,7 @@
   const officeToken = el('officeToken');
   const officeModel = el('officeModel');
   const officeContent = el('officeContent');
+  const officeOcr = el('officeOcr');
   const sortIntro = el('intro').textContent;
   function resetResults() {
     officePlan = null;
@@ -172,12 +177,14 @@
     el('officeActions').hidden = el('officeSettings').hidden = el('officeStructure').hidden = !office;
     officeToken.value = '';
     officeContent.checked = false;
+    officeOcr.checked = false;
     resetResults();
   }
   function controls() {
     const locked = busy || ended || !token;
     path.disabled = el('browse').disabled = el('exit').disabled = el('sortTool').disabled = el('duplicateTool').disabled = locked;
     el('officeTool').disabled = officeToken.disabled = officeModel.disabled = officeContent.disabled = locked;
+    officeOcr.disabled = locked || !officeContent.checked;
     el('officePreview').disabled = locked || !path.value.trim() || !officeToken.value.trim() || !officeModel.value.trim();
     el('officeMove').disabled = locked || !officePlan?.Geplant;
     el('scan').disabled = el('preview').disabled = el('move').disabled = locked || !path.value.trim();
@@ -201,6 +208,7 @@
     el('resultTitle').textContent = preview ? 'Vorschau' : 'Ergebnis';
     el('summary').textContent = count + (preview ? ' zum Verschieben' : ' verschoben') + ' · ' + data.Einsortiert + ' bereits einsortiert · ' + data.Warnungen + ' Hinweise';
     if (data.MitInhalt) el('summary').textContent += ' · ' + data.TextAuszuege + ' mit Textauszug bewertet';
+    if (data.MitOcr) el('summary').textContent += ' · ' + data.OcrAuszuege + ' per OCR gelesen';
     const rows = document.querySelector('tbody');
     rows.replaceChildren();
     for (const item of data.Dateien) {
@@ -407,9 +415,16 @@
   el('officeTool').onclick = () => selectTool('office');
   officeToken.oninput = controls;
   officeModel.oninput = resetResults;
-  officeContent.onchange = resetResults;
+  officeContent.onchange = () => {
+    if (!officeContent.checked) officeOcr.checked = false;
+    resetResults();
+  };
+  officeOcr.onchange = resetResults;
   el('officePreview').onclick = () => {
-    const body = JSON.stringify({pfad: path.value.trim(), token: officeToken.value.trim(), modell: officeModel.value.trim(), mitInhalt: officeContent.checked});
+    const body = JSON.stringify({
+      pfad: path.value.trim(), token: officeToken.value.trim(), modell: officeModel.value.trim(),
+      mitInhalt: officeContent.checked, mitOcr: officeOcr.checked
+    });
     officeToken.value = '';
     resetResults();
     run('office/vorschau', 'IONOS ordnet die Dokumente zu …', body);

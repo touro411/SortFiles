@@ -241,7 +241,8 @@ try {
                                     $auftrag = ConvertFrom-Json $text
                                     $quelle = Resolve-Quellordner $auftrag.pfad
                                     $mitInhalt = $auftrag.mitInhalt -is [bool] -and $auftrag.mitInhalt
-                                    $vorschau = New-OfficeVorschau $quelle $auftrag.token $auftrag.modell $mitInhalt
+                                    $mitOcr = $auftrag.mitOcr -is [bool] -and $auftrag.mitOcr
+                                    $vorschau = New-OfficeVorschau $quelle $auftrag.token $auftrag.modell $mitInhalt $mitOcr
                                 } finally {
                                     $text = $null
                                     $auftrag = $null
