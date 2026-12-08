@@ -11,10 +11,20 @@ $officeKategorien = 'Rechnungen', 'Vermietung', 'Vertraege', 'Sonstige'
 $standardModell = 'Qwen/Qwen3.5-9B'
 $textLimit = 2000
 
-function Read-PdfAuszug([string]$pfad, [string]$programm) {
+function Get-PdfTextProgramm {
+    $programm = (Get-Command pdftotext.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    if ($programm) { return $programm }
+    if ($env:ProgramFiles) {
+        $gitProgramm = Join-Path $env:ProgramFiles 'Git\mingw64\bin\pdftotext.exe'
+        if ([IO.File]::Exists($gitProgramm)) { return $gitProgramm }
+    }
+}
+
+function Read-PdfAuszug([string]$pfad, [string]$programm, [switch]$AlleSeiten) {
     if (-not $programm) { return }
     $startinfo = [Diagnostics.ProcessStartInfo]::new($programm)
-    $startinfo.Arguments = '-q -f 1 -l 3 -enc UTF-8 "' + $pfad + '" -'
+    $seiten = if (-not $AlleSeiten) { '-f 1 -l 3 ' } else { '' }
+    $startinfo.Arguments = '-q ' + $seiten + '-enc UTF-8 "' + $pfad + '" -'
     $startinfo.UseShellExecute = $false
     $startinfo.CreateNoWindow = $true
     $startinfo.RedirectStandardOutput = $true
@@ -23,12 +33,20 @@ function Read-PdfAuszug([string]$pfad, [string]$programm) {
     try {
         $puffer = [char[]]::new($textLimit)
         $lesen = $prozess.StandardOutput.ReadBlockAsync($puffer, 0, $puffer.Length)
-        if ($lesen.Wait(8000) -and ($lesen.Result -eq $puffer.Length -or
-            ($prozess.WaitForExit(1000) -and $prozess.ExitCode -eq 0))) {
-            return [string]::new($puffer, 0, $lesen.Result)
+        if (-not $lesen.Wait(8000)) { return }
+        while ($true) {
+            $text = [string]::new($puffer, 0, $lesen.Result)
+            if ($lesen.Result -lt $puffer.Length) {
+                if ($prozess.WaitForExit(1000) -and $prozess.ExitCode -eq 0) { return $text }
+                return
+            }
+            if (-not $AlleSeiten -or $text -match '[\p{L}\p{N}]') { return $text }
+            $lesen = $prozess.StandardOutput.ReadBlockAsync($puffer, 0, $puffer.Length)
+            if (-not $lesen.Wait(8000)) { return }
         }
     } finally {
-        try { if (-not $prozess.HasExited) { $prozess.Kill() } }
+        try { if (-not $prozess.WaitForExit(100)) { $prozess.Kill() } }
+        catch [InvalidOperationException] { if (-not $prozess.HasExited) { throw } }
         finally { $prozess.Dispose() }
     }
 }
@@ -269,7 +287,7 @@ function Assert-OfficeQuelldatei($eintrag, [string]$wurzel) {
     }
 }
 
-function Save-OfficePdfOcr($eintrag, [string]$wurzel, [string]$programm) {
+function Save-OfficePdfOcr($eintrag, [string]$wurzel, [string]$programm, [string]$pdfTextProgramm) {
     # Gleicher Ordner, damit File.Replace auf demselben Dateisystem arbeitet.
     $tempStamm = Join-Path ([IO.Path]::GetDirectoryName($eintrag.Von)) ('~$SortFiles-' + [guid]::NewGuid().ToString('N'))
     $tempPdf = $tempStamm + '.pdf'
@@ -277,7 +295,20 @@ function Save-OfficePdfOcr($eintrag, [string]$wurzel, [string]$programm) {
     try {
         $argumente = '--quiet --output-type pdf --optimize 0 -l deu+eng --sidecar "{0}" "{1}" "{2}"' -f $tempText, $eintrag.Von, $tempPdf
         $ergebnis = Invoke-OcrmyPdf $programm $argumente
-        if ($ergebnis.Code -eq 6) { return $false }
+        if ($ergebnis.Code -eq 6 -or ($ergebnis.Code -eq 2 -and $ergebnis.Fehler -match 'tagged PDF|structural markup')) {
+            # Einige Scanner taggen reine Bildseiten. Code 6 allein weist keine Textschicht nach.
+            if ((Read-PdfAuszug $eintrag.Von $pdfTextProgramm -AlleSeiten) -match '[\p{L}\p{N}]') { return $false }
+            if ($ergebnis.Fehler -match 'tagged PDF|structural markup') {
+                $version = Invoke-OcrmyPdf $programm '--version'
+                if ($version.Ausgabe -notmatch '^(\d+\.\d+\.\d+)' -or [version]$Matches[1] -lt [version]'17.1.0') {
+                    throw 'Für diesen getaggten Scan wird OCRmyPDF ab Version 17.1.0 benötigt.'
+                }
+                $ergebnis = Invoke-OcrmyPdf $programm ('--tagged-pdf-mode ignore ' + $argumente)
+            }
+            if ($ergebnis.Code -eq 6) {
+                throw 'OCRmyPDF hat den Scan übersprungen, obwohl kein lesbarer PDF-Text gefunden wurde.'
+            }
+        }
         if ($ergebnis.Code -ne 0) {
             if ($ergebnis.Code -eq 3 -and $ergebnis.Fehler -match '(?is)requested languages:\s*(.*?)\s*Please install') {
                 $sprachen = ($Matches[1] -split '\s+' | Where-Object { $_ -match '^[a-z]{3}(?:_[a-z]{3,4})?$' }) -join ', '
@@ -289,15 +320,11 @@ function Save-OfficePdfOcr($eintrag, [string]$wurzel, [string]$programm) {
         if (-not [IO.File]::Exists($tempPdf) -or -not [IO.File]::Exists($tempText)) {
             throw 'OCRmyPDF hat keine vollständige Ausgabe erzeugt.'
         }
-        $stream = [IO.File]::OpenRead($tempPdf)
-        try {
-            $kopf = [byte[]]::new(5)
-            if ($stream.Read($kopf, 0, $kopf.Length) -ne 5 -or [Text.Encoding]::ASCII.GetString($kopf) -cne '%PDF-') {
-                throw 'Die OCR-Ausgabe ist keine PDF.'
-            }
-        } finally { $stream.Dispose() }
         $text = [IO.File]::ReadAllText($tempText) -replace '\[OCR skipped on page \d+\]', ''
         if ($text -notmatch '[\p{L}\p{N}]') { throw 'OCRmyPDF hat keinen Text erkannt. Die PDF bleibt unverändert.' }
+        if ((Read-PdfAuszug $tempPdf $pdfTextProgramm -AlleSeiten) -notmatch '[\p{L}\p{N}]') {
+            throw 'Die erzeugte PDF enthält keine lesbare Textschicht. Die PDF bleibt unverändert.'
+        }
         [IO.File]::SetCreationTimeUtc($tempPdf, $eintrag.CreationTimeUtc)
         [IO.File]::SetLastWriteTimeUtc($tempPdf, $eintrag.LastWriteTimeUtc)
         Assert-OfficeQuelldatei $eintrag $wurzel
@@ -377,12 +404,11 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
     if ($mitInhalt) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $gruppengroesse = 10
-        $pdfProgramm = (Get-Command pdftotext.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-        if (-not $pdfProgramm -and $env:ProgramFiles) {
-            $gitPdfProgramm = Join-Path $env:ProgramFiles 'Git\mingw64\bin\pdftotext.exe'
-            if ([IO.File]::Exists($gitPdfProgramm)) { $pdfProgramm = $gitPdfProgramm }
-        }
+        $pdfProgramm = Get-PdfTextProgramm
         if ('.pdf' -in $kandidaten.Datei.Extension) {
+            if ($ocrSpeichern -and -not $pdfProgramm) {
+                throw 'Zum Prüfen der gespeicherten OCR-Textschicht muss pdftotext verfügbar sein. Die Einrichtung steht in der README.'
+            }
             if ($mitOcr) {
                 try {
                     Add-Type -AssemblyName System.Runtime.WindowsRuntime -ErrorAction Stop
@@ -466,7 +492,10 @@ function New-OfficeVorschau([IO.DirectoryInfo]$ordner, [string]$token, [string]$
     }
     $id = [guid]::NewGuid().ToString('N')
     return @{
-        Plan = @{ Id = $id; Wurzel = $wurzel; Dateien = $dateiplan; Einsortiert = $einsortiert; OcrProgramm = $ocrProgramm }
+        Plan = @{
+            Id = $id; Wurzel = $wurzel; Dateien = $dateiplan; Einsortiert = $einsortiert
+            OcrProgramm = $ocrProgramm; PdfTextProgramm = $pdfProgramm; MitOcr = $mitInhalt -and $mitOcr
+        }
         Ergebnis = @{
             PlanId = $id; Geplant = @($dateiplan | Where-Object { $_.Von -ne $_.Nach }).Count
             OcrGeplant = @($dateiplan | Where-Object OcrSpeichern).Count
@@ -495,7 +524,7 @@ function Invoke-OfficeVerschieben($plan) {
             }
             $ocrErfolgreich = $false
             if ($eintrag.OcrSpeichern) {
-                $ocrErfolgreich = Save-OfficePdfOcr $eintrag $plan.Wurzel $plan.OcrProgramm
+                $ocrErfolgreich = Save-OfficePdfOcr $eintrag $plan.Wurzel $plan.OcrProgramm $plan.PdfTextProgramm
                 if ($ocrErfolgreich) { $ocrGespeichert++ }
                 else { $ocrUebersprungen++ }
             }
@@ -512,7 +541,7 @@ function Invoke-OfficeVerschieben($plan) {
     }
     return @{
         Verschoben = $verschoben; Einsortiert = $plan.Einsortiert; Warnungen = $hinweise.Count
-        OcrGespeichert = $ocrGespeichert; OcrUebersprungen = $ocrUebersprungen
+        OcrGespeichert = $ocrGespeichert; OcrUebersprungen = $ocrUebersprungen; MitOcr = $plan.MitOcr
         Dateien = $dateien.ToArray(); Hinweise = $hinweise.ToArray()
     }
 }

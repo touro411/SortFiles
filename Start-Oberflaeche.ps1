@@ -189,6 +189,7 @@ try {
     }
     $aktiv = $true
     $officePlan = $null
+    $officeToken = $null
     $loeschauftragLimit = 131072
     while ($aktiv) {
         $eingang = $listener.BeginGetContext($null, $null)
@@ -220,6 +221,7 @@ try {
             } else {
                 switch ($route) {
                     '/standardordner' { $daten = @{ pfad = ''; eltern = ''; ordner = @($standardordner) } }
+                    '/office/tokenstatus' { $daten = @{ tokenVorhanden = [bool]$officeToken } }
                     { $_ -in '/ordner', '/vorschau', '/verschieben', '/duplikate/suchen', '/duplikate/loeschen', '/office/vorschau', '/office/verschieben' } {
                         $limit = if ($route -eq '/duplikate/loeschen') { $loeschauftragLimit } else { 131072 }
                         if ($anfrage.ContentLength64 -lt 0 -or $anfrage.ContentLength64 -gt $limit) {
@@ -239,14 +241,19 @@ try {
                                 $officePlan = $null
                                 try {
                                     $auftrag = ConvertFrom-Json $text
+                                    $eingabeToken = ([string]$auftrag.token).Trim()
+                                    $vorschauToken = if ($eingabeToken) { $eingabeToken } else { $officeToken }
                                     $quelle = Resolve-Quellordner $auftrag.pfad
                                     $mitInhalt = $auftrag.mitInhalt -is [bool] -and $auftrag.mitInhalt
                                     $mitOcr = $auftrag.mitOcr -is [bool] -and $auftrag.mitOcr
                                     $ocrSpeichern = $auftrag.ocrSpeichern -is [bool] -and $auftrag.ocrSpeichern
-                                    $vorschau = New-OfficeVorschau $quelle $auftrag.token $auftrag.modell $mitInhalt $mitOcr $ocrSpeichern
+                                    $vorschau = New-OfficeVorschau $quelle $vorschauToken $auftrag.modell $mitInhalt $mitOcr $ocrSpeichern
+                                    $officeToken = $vorschauToken
                                 } finally {
                                     $text = $null
                                     $auftrag = $null
+                                    $eingabeToken = $null
+                                    $vorschauToken = $null
                                 }
                                 $officePlan = $vorschau.Plan
                                 $daten = $vorschau.Ergebnis
@@ -282,7 +289,7 @@ try {
                             }
                         }
                     }
-                    '/beenden' { $daten = @{}; $aktiv = $false }
+                    '/beenden' { $officeToken = $null; $daten = @{}; $aktiv = $false }
                     default { $daten = @{}; $antwort.StatusCode = 404 }
                 }
                 $inhalt = ConvertTo-Json -InputObject $daten -Depth 6 -Compress

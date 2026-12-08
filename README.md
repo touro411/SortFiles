@@ -36,7 +36,7 @@ Du kannst auch direkt mit `.\delete_duplicates.ps1` in die Duplikatsuche einstei
 ## Office-Dokumente mit IONOS sortieren
 
 1. Öffne **Dateisortierer (Office)** und wähle den Quellordner. Der Sortierer durchsucht auch dessen Unterordner und berücksichtigt unter anderem Word-, Excel-, PowerPoint-, OpenDocument- und PDF-Dateien.
-2. Gib deinen **IONOS API-Token** ein und klicke auf **Office-Vorschau anzeigen**. Als Modell ist [Qwen3.5‑9B](https://docs.ionos.com/cloud/ai/ai-model-hub/models/llms/qwen3-5-9b) voreingestellt. Der Token wird für jede Vorschau neu eingegeben. IONOS erhält die Dateinamen zur Zuordnung. Die Option **Dokumentinhalt zur Sortierung verwenden** übermittelt zusätzlich bis zu 2.000 Zeichen je lesbarer Datei.
+2. Gib deinen **IONOS API-Token** ein und klicke auf **Office-Vorschau anzeigen**. Als Modell ist [Qwen3.5‑9B](https://docs.ionos.com/cloud/ai/ai-model-hub/models/llms/qwen3-5-9b) voreingestellt. Nach der ersten erfolgreichen Vorschau bleibt der Token für die laufende Sitzung im Arbeitsspeicher. Wenn du einen neuen Token eingibst, wird er nach erfolgreicher Vorschau übernommen. IONOS erhält die Dateinamen zur Zuordnung. Die Option **Dokumentinhalt zur Sortierung verwenden** übermittelt zusätzlich bis zu 2.000 Zeichen je lesbarer Datei.
 3. Prüfe die Zielpfade und bestätige **Office-Dateien verschieben**. Unter `Officedokumente` stehen die Kategorien `Rechnungen`, `Vermietung`, `Vertraege` und `Sonstige`, jeweils mit einem Jahresordner. Ein Beispiel ist `Officedokumente\Rechnungen\2025\2025-03-14_Stromrechnung.pdf`.
 
 Für den Jahresordner und den Datumspräfix zählt **Inhalt erstellt** aus den Dokumentmetadaten, sofern Windows einen Wert liefert. Sonst zählt das **Änderungsdatum**. Für die Bezeichnung wird der bisherige Dateiname verwendet. Ist ein Zielname bereits belegt, ergänzt der Sortierer eine laufende Nummer.
@@ -45,7 +45,9 @@ Die Inhaltsoption unterstützt unter anderem DOCX, XLSX, PPTX, OpenDocument und 
 
 Mit **Lokale OCR für gescannte PDFs** kannst du zusätzlich die Windows-Texterkennung einschalten. Sie liest bis zu drei Seiten für die Zuordnung. IONOS erhält nur den Dateinamen und den Textauszug. Windows benötigt eine installierte OCR-Sprache für das Benutzerprofil. Bei Dateien ohne lesbaren Auszug entscheidet der Dateiname.
 
-Mit **OCR-Textschicht dauerhaft speichern** kannst du die erkannten Scans nach der Vorschau durchsuchbar machen. Dazu wird das ganze PDF lokal verarbeitet und erst nach deiner Bestätigung ohne Sicherung ersetzt. PDFs mit vorhandenem Text oder digitaler Signatur werden von der dauerhaften OCR ausgenommen. Läuft die dauerhafte OCR für eine Datei fehl, bleibt sie an ihrem bisherigen Pfad. Das Ergebnis zeigt die gespeicherten Textschichten und mögliche Fehler.
+Mit **OCR-Textschicht dauerhaft speichern** kannst du Text in gescannten PDFs nach der Vorschau markieren und durchsuchen. Dazu wird das ganze PDF nach deiner Bestätigung lokal verarbeitet. Der Sortierer prüft mit `pdftotext`, ob sich Text aus der fertigen PDF lesen lässt, und ersetzt dann das Original ohne Sicherung. PDFs mit vorhandenem Text oder digitaler Signatur werden von der dauerhaften OCR ausgenommen. Das Ergebnis nennt die Anzahl der gespeicherten Textschichten und mögliche Fehler.
+
+Manche Scanner speichern Bildseiten mit Strukturmarkierungen. Für solche Scans unterstützt die dauerhafte OCR ab OCRmyPDF 17.1 auch dann eine Texterkennung, wenn das PDF als getaggt gekennzeichnet ist.
 
 Für das dauerhafte Speichern benötigst du OCRmyPDF ab Version 14.4.0 mit Tesseract und den Sprachdaten **Deutsch (deu)** und **Englisch (eng)**. Die [Windows-Installationsanleitung von OCRmyPDF](https://ocrmypdf.readthedocs.io/en/latest/installation.html#installing-on-windows) beschreibt die Einrichtung. Das Webtool findet OCRmyPDF im Windows-Suchpfad und am üblichen uv-Installationsort `%USERPROFILE%\.local\bin`. Starte nach der Installation das Webtool neu.
 

@@ -88,11 +88,11 @@
       </div>
       <div class="officeContentOption">
         <label><input id="officeOcr" type="checkbox" autocomplete="off" aria-describedby="officeOcrHelp" disabled> Lokale OCR für gescannte PDFs</label>
-        <small id="officeOcrHelp">Mit aktivierter Inhaltsprüfung liest Windows die ersten drei Seiten, wenn sich daraus kein PDF-Text auslesen lässt.</small>
+        <small id="officeOcrHelp">Windows liest bis zu drei Seiten als Textauszug für die Zuordnung.</small>
       </div>
       <div class="officeContentOption">
         <label><input id="officeOcrSave" type="checkbox" autocomplete="off" aria-describedby="officeOcrSaveHelp" disabled> OCR-Textschicht dauerhaft speichern</label>
-        <small id="officeOcrSaveHelp">Ersetzt PDFs nach deiner Bestätigung ohne Sicherung. Benötigt OCRmyPDF mit Deutsch und Englisch.</small>
+        <small id="officeOcrSaveHelp">Macht PDF-Text markierbar und durchsuchbar. Ersetzt die PDF nach deiner Bestätigung ohne Sicherung.</small>
       </div>
     </div>
     <div class="actions" id="officeActions" hidden><button id="officePreview" disabled>Office-Vorschau anzeigen</button><button class="primary" id="officeMove" disabled>Office-Dateien verschieben</button></div>
@@ -153,6 +153,7 @@
   let ended = false;
   let scan = null;
   let officePlan = null;
+  let officeHasToken = false;
   const officeToken = el('officeToken');
   const officeModel = el('officeModel');
   const officeContent = el('officeContent');
@@ -185,6 +186,12 @@
     officeOcr.checked = false;
     officeOcrSave.checked = false;
     resetResults();
+    if (office && token) {
+      request('office/tokenstatus', '').then(data => {
+        officeHasToken ||= data.tokenVorhanden;
+        controls();
+      }).catch(() => {});
+    }
   }
   function controls() {
     const locked = busy || ended || !token;
@@ -192,7 +199,8 @@
     el('officeTool').disabled = officeToken.disabled = officeModel.disabled = officeContent.disabled = locked;
     officeOcr.disabled = locked || !officeContent.checked;
     officeOcrSave.disabled = officeOcr.disabled || !officeOcr.checked;
-    el('officePreview').disabled = locked || !path.value.trim() || !officeToken.value.trim() || !officeModel.value.trim();
+    officeToken.placeholder = officeHasToken ? 'Für diese Sitzung hinterlegt' : '';
+    el('officePreview').disabled = locked || !path.value.trim() || !(officeHasToken || officeToken.value.trim()) || !officeModel.value.trim();
     el('officeMove').disabled = locked || !(officePlan?.Geplant || officePlan?.OcrGeplant);
     el('officeMove').textContent = officePlan?.OcrGeplant ? 'Office-Vorschau ausführen …' : 'Office-Dateien verschieben';
     el('scan').disabled = el('preview').disabled = el('move').disabled = locked || !path.value.trim();
@@ -216,9 +224,9 @@
     el('resultTitle').textContent = preview ? 'Vorschau' : 'Ergebnis';
     el('summary').textContent = count + (preview ? ' zum Verschieben' : ' verschoben') + ' · ' + data.Einsortiert + ' bereits einsortiert · ' + data.Warnungen + ' Hinweise';
     if (data.MitInhalt) el('summary').textContent += ' · ' + data.TextAuszuege + ' mit Textauszug bewertet';
-    if (data.MitOcr) el('summary').textContent += ' · ' + data.OcrAuszuege + ' per OCR gelesen';
+    if (preview && data.MitOcr) el('summary').textContent += ' · ' + data.OcrAuszuege + ' per OCR für die Zuordnung gelesen';
     if (data.OcrGeplant) el('summary').textContent += ' · ' + data.OcrGeplant + ' zur OCR-Speicherung vorgesehen';
-    if (data.OcrGespeichert) el('summary').textContent += ' · ' + data.OcrGespeichert + ' mit OCR-Textschicht gespeichert';
+    if (!preview && data.MitOcr) el('summary').textContent += ' · ' + data.OcrGespeichert + ' mit OCR-Textschicht gespeichert';
     if (data.OcrUebersprungen) el('summary').textContent += ' · ' + data.OcrUebersprungen + ' hatten bereits PDF-Text';
     const rows = document.querySelector('tbody');
     rows.replaceChildren();
@@ -334,6 +342,8 @@
       const data = await request(route, body);
       if (route === 'beenden') {
         ended = true;
+        officeHasToken = false;
+        officeToken.value = '';
         sessionStorage.removeItem('sitzung');
         status('Sitzung beendet. Du kannst dieses Fenster schließen.');
       } else if (route.startsWith('duplikate/')) {
@@ -342,6 +352,10 @@
       } else {
         const preview = route === 'vorschau' || route === 'office/vorschau';
         officePlan = route === 'office/vorschau' ? data : null;
+        if (officePlan) {
+          officeHasToken = true;
+          officeToken.value = '';
+        }
         render(data, preview);
         status(preview ? 'Vorschau abgeschlossen.' : 'Sortierung abgeschlossen.');
       }
@@ -447,7 +461,6 @@
       pfad: path.value.trim(), token: officeToken.value.trim(), modell: officeModel.value.trim(),
       mitInhalt: officeContent.checked, mitOcr: officeOcr.checked, ocrSpeichern: officeOcrSave.checked
     });
-    officeToken.value = '';
     resetResults();
     run('office/vorschau', 'IONOS ordnet die Dokumente zu …', body);
   };
