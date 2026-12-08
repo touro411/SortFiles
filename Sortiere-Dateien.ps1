@@ -3,8 +3,9 @@
 .SYNOPSIS
     Verschiebt Dateien nach Kategorie, Jahr und Monat, z. B. in Bilder\2025\07.
 .DESCRIPTION
-    Verwendet zuerst das Windows-Feld "Aufnahmedatum", danach das
-    Änderungsdatum. Fehlen beide, zählt das älteste der weiteren unten
+    Verwendet bei Videos zuerst das Windows-Feld "Medium erstellt".
+    Danach gelten wie bei anderen Dateien das Aufnahmedatum und das
+    Änderungsdatum. Fehlen diese Angaben, zählt das älteste der weiteren unten
     aufgeführten Datei- und Metadaten. Alle Unterordner werden durchsucht.
     Die Dateiauswahl erfolgt anhand der Endung. Audiodateien bleiben am Platz.
     Jeder Jahresordner enthält die zweistelligen Monatsordner für seine Dateien.
@@ -40,7 +41,13 @@ function Get-MetadatumUtc($eintrag, [string]$feld) {
     }
 }
 
-function Get-Sortierdatum([IO.FileInfo]$datei, $eintrag) {
+function Get-Sortierdatum([IO.FileInfo]$datei, $eintrag, [string]$typ) {
+    if ($typ -eq 'Videos') {
+        $mediumErstellt = Get-MetadatumUtc $eintrag 'System.Media.DateEncoded'
+        if ($null -ne $mediumErstellt) {
+            return @{ Datum = $mediumErstellt.ToLocalTime(); Quelle = 'Medium erstellt' }
+        }
+    }
     $aufnahme = Get-MetadatumUtc $eintrag 'System.Photo.DateTaken'
     if ($null -ne $aufnahme) {
         return @{ Datum = $aufnahme.ToLocalTime(); Quelle = 'Aufnahmedatum' }
@@ -161,7 +168,9 @@ foreach ($datei in $dateien) {
             try { $eintrag = $metadatenOrdner.ParseName($datei.Name) }
             catch { Write-Verbose "Metadaten für '$($datei.Name)' nicht verfügbar: $_" }
         }
-        $auswahl = Get-Sortierdatum $datei $eintrag
+        $typ = $kategorie[$datei.Extension]
+        if (-not $typ) { $typ = 'Andere' }
+        $auswahl = Get-Sortierdatum $datei $eintrag $typ
         if ($null -eq $auswahl) {
             Write-Warning "Kein verwendbares Datum. Datei bleibt am Platz: $($datei.FullName)"
             continue
@@ -169,8 +178,6 @@ foreach ($datei in $dateien) {
 
         $jahr = $auswahl.Datum.ToString('yyyy', $kultur)
         $monat = $auswahl.Datum.ToString('MM', $kultur)
-        $typ = $kategorie[$datei.Extension]
-        if (-not $typ) { $typ = 'Andere' }
         $typordner = Join-Path $ordner.FullName $typ
         $jahresordner = Join-Path $typordner $jahr
         $zielordner = Join-Path $jahresordner $monat

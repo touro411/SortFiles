@@ -59,6 +59,8 @@
   dialog::backdrop { background: rgb(15 30 50 / 50%) }
   .locations { display: grid; align-content: start; gap: .25rem; max-height: 32vh; overflow: auto }
   .locations button { text-align: left; font-weight: 500; overflow-wrap: anywhere }
+  label[for="folderSearch"] { margin-top: 1rem }
+  #folderSearch { width: 100% }
   #pickerStatus { margin: .75rem 0 }
   #pickerStatus.error { color: #9b2f25 }
   @media (max-width: 38rem) { .tree { grid-template-columns: 1fr } h1 { margin-top: 2rem } }
@@ -102,6 +104,8 @@
     <div class="field"><input id="address" placeholder="Laufwerk oder UNC-Pfad einfügen" spellcheck="false" autocomplete="off"><button>Öffnen</button></div>
   </form>
   <div class="actions"><button id="drives">Laufwerke</button><button id="standardFolders">Standardordner</button><button id="up">Übergeordneter Ordner</button></div>
+  <label for="folderSearch">Ordner in dieser Liste suchen</label>
+  <input type="search" id="folderSearch" placeholder="Teil des Namens eingeben" aria-controls="folders" autocomplete="off" disabled>
   <p id="pickerStatus" role="status"></p>
   <div class="locations" id="folders"></div>
   <div class="actions"><button class="primary" id="choose" disabled>Diesen Ordner übernehmen</button><button id="cancel">Abbrechen</button></div>
@@ -256,15 +260,21 @@
   path.oninput = resetResults;
   const picker = el('picker');
   const address = el('address');
+  const folderSearch = el('folderSearch');
   let current = null;
   let navigation = 0;
-  async function openFolder(folder, route = 'ordner') {
-    const sequence = ++navigation;
+  function resetFolderList() {
     current = null;
-    address.value = folder;
+    folderSearch.value = '';
+    folderSearch.disabled = true;
     el('choose').disabled = el('up').disabled = true;
     el('folders').replaceChildren();
     el('pickerStatus').classList.remove('error');
+  }
+  async function openFolder(folder, route = 'ordner') {
+    const sequence = ++navigation;
+    resetFolderList();
+    address.value = folder;
     el('pickerStatus').textContent = 'Ordner werden geladen …';
     try {
       const data = await request(route, folder);
@@ -285,6 +295,19 @@
         list.append(button);
       }
       el('folders').append(list);
+      folderSearch.disabled = !data.ordner.length;
+      const listTitle = el('pickerStatus').textContent;
+      folderSearch.oninput = () => {
+        const query = folderSearch.value.trim().toLowerCase();
+        let matches = 0;
+        for (const button of el('folders').children) {
+          button.hidden = !button.textContent.toLowerCase().includes(query);
+          if (!button.hidden) matches++;
+        }
+        el('pickerStatus').textContent = query
+          ? (matches ? matches + ' von ' + data.ordner.length + ' Einträgen gefunden' : 'Keine passenden Einträge gefunden.')
+          : listTitle;
+      };
     } catch (e) {
       if (sequence !== navigation || !picker.open) return;
       el('pickerStatus').classList.add('error');
@@ -298,9 +321,7 @@
   el('addressForm').onsubmit = event => { event.preventDefault(); openFolder(address.value.trim()); };
   address.oninput = () => {
     ++navigation;
-    el('choose').disabled = el('up').disabled = true;
-    el('folders').replaceChildren();
-    el('pickerStatus').classList.remove('error');
+    resetFolderList();
     el('pickerStatus').textContent = 'Öffne den eingegebenen Pfad mit der Eingabetaste.';
   };
   el('choose').onclick = () => {
